@@ -1517,7 +1517,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				e.target.value = d ? d.slice(-1) : "";
 			},
 		});
-		for (const d of [1, 3, 7])
+		for (const d of [0, 1, 3, 7])
 			el("button", {
 				type: "button",
 				text: String(d),
