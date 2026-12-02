@@ -20,11 +20,12 @@
 
     const setupCopy = (node, text, msg = "✓ Copied!") => {
         let timer;
-        node.addEventListener("click", async () => {
+        node.addEventListener("click", async (e) => {
+            e.stopPropagation();
             try {
                 await navigator.clipboard.writeText(text);
-            } catch (e) {
-                return console.error("Copy failed", e);
+            } catch (err) {
+                return console.error("Copy failed", err);
             }
             node.dataset.origText ||= node.textContent;
             node.textContent = msg;
@@ -69,7 +70,7 @@
         el("style", {
             id: "aw-styles",
             parent: document.head || document.documentElement,
-            text: ".aw-ga4 { background-color: #FEF3D6; color: #B07505; border: 1px solid rgba(176,117,5,0.15); padding: 2px 6px; border-radius: 6px; font-weight: 600; cursor: pointer; user-select: none; } .aw-ads { background-color: #E2F5E9; color: #1E7F4E; border: 1px solid rgba(30,127,78,0.15); padding: 2px 6px; border-radius: 6px; font-weight: 600; cursor: pointer; user-select: none; } .aw-ec-badge { background-color: #1E8E3E; color: #FFFFFF; padding: 2px 6px; border-radius: 6px; font-size: 11px; font-weight: 700; margin-left: 6px; display: inline-block; vertical-align: middle; user-select: none; box-shadow: 0 1px 3px rgba(0,0,0,0.1); } .aw-hide { display: none !important; } .is-copied.aw-ga4, .is-copied.aw-ads { background-color: #3B72E6 !important; color: white !important; border-color: transparent !important; } #gpt-aw-container { position: fixed; bottom: 20px; left: 20px; z-index: 999; display: flex; flex-direction: column; gap: 8px; } .gpt-aw-row { display: flex; gap: 6px; align-items: center; } .gpt-aw-badge { padding: 8px 14px; background: #161920; color: #F1F3F5; border: 1px solid #2D323F; border-radius: 8px; font-size: 12px; font-weight: 600; font-family: monospace; box-shadow: 0 4px 16px rgba(0,0,0,0.15); cursor: pointer; transition: all 0.2s ease; user-select: none; } .gpt-aw-badge:hover { background: #2D323F; } .gpt-aw-btn { padding: 8px 12px; background: #0071e3; color: #ffffff; border: 1px solid #0071e3; border-radius: 8px; font-size: 12px; font-weight: 600; font-family: -apple-system, BlinkMacSystemFont, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,0.15); cursor: pointer; transition: all 0.2s ease; user-select: none; } .gpt-aw-btn:hover { background: #0077ed; } @keyframes aw-spin { to { transform: rotate(360deg); } } .aw-load-card { position: relative; overflow: hidden; display: flex; align-items: center; gap: 10px; min-width: 230px; max-width: 290px; padding: 10px 14px 12px; background: #161920; color: #F1F3F5; border: 1px solid #2D323F; border-radius: 10px; font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.22); transition: opacity 0.25s ease, transform 0.25s ease; user-select: none; } .aw-load-card.is-hiding { opacity: 0; transform: translateY(4px); pointer-events: none; } .aw-load-spin { width: 14px; height: 14px; flex-shrink: 0; border-radius: 50%; border: 2px solid rgba(255,255,255,0.16); border-top-color: #0071e3; animation: aw-spin 0.75s linear infinite; } .aw-load-card.is-done .aw-load-spin { border-color: #1E8E3E; background: #1E8E3E; animation: none; } .aw-load-card.is-warn .aw-load-spin { border-color: #F59E0B; background: #F59E0B; animation: none; } .aw-load-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; } .aw-load-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; } .aw-load-title { font-weight: 600; font-size: 12px; color: #F1F3F5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .aw-load-step { font-size: 11px; font-weight: 700; color: #9CA3AF; font-family: monospace; flex-shrink: 0; } .aw-load-card.is-done .aw-load-step { color: #34D399; } .aw-load-card.is-warn .aw-load-step { color: #FBBF24; } .aw-load-bar { position: absolute; left: 0; bottom: 0; height: 2px; width: 0%; background: #0071e3; transition: width 0.3s ease, background-color 0.25s ease; } .aw-load-card.is-done .aw-load-bar { background: #1E8E3E; } .aw-load-card.is-warn .aw-load-bar { background: #F59E0B; }",
+            text: ".aw-ga4 { background-color: #FEF3D6; color: #B07505; border: 1px solid rgba(176,117,5,0.15); padding: 2px 6px; border-radius: 6px; font-weight: 600; cursor: pointer; user-select: none; } .aw-ads { background-color: #E2F5E9; color: #1E7F4E; border: 1px solid rgba(30,127,78,0.15); padding: 2px 6px; border-radius: 6px; font-weight: 600; cursor: pointer; user-select: none; } .aw-ec-badge { background-color: #1E8E3E; color: #FFFFFF; padding: 2px 6px; border-radius: 6px; font-size: 11px; font-weight: 700; margin-left: 6px; display: inline-block; vertical-align: middle; user-select: none; box-shadow: 0 1px 3px rgba(0,0,0,0.1); } .aw-hide { display: none !important; } .is-copied.aw-ga4, .is-copied.aw-ads { background-color: #3B72E6 !important; color: white !important; border-color: transparent !important; } .aw-src-cell, .aw-src-cell conversion-source-cell { display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 4px !important; white-space: normal !important; overflow: visible !important; } .aw-src-cell .aw-ads, .aw-src-cell .aw-ga4 { box-sizing: border-box; display: inline-block; max-width: 100%; font-size: 11px; line-height: 1.3; word-break: break-all; } .aw-src-cell .aw-ec-badge { margin-left: 0; } #gpt-aw-container { position: fixed; bottom: 20px; left: 20px; z-index: 999; display: flex; flex-direction: column; gap: 8px; } .gpt-aw-row { display: flex; gap: 6px; align-items: center; } .gpt-aw-badge { padding: 8px 14px; background: #161920; color: #F1F3F5; border: 1px solid #2D323F; border-radius: 8px; font-size: 12px; font-weight: 600; font-family: monospace; box-shadow: 0 4px 16px rgba(0,0,0,0.15); cursor: pointer; transition: all 0.2s ease; user-select: none; } .gpt-aw-badge:hover { background: #2D323F; } .gpt-aw-btn { padding: 8px 12px; background: #0071e3; color: #ffffff; border: 1px solid #0071e3; border-radius: 8px; font-size: 12px; font-weight: 600; font-family: -apple-system, BlinkMacSystemFont, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,0.15); cursor: pointer; transition: all 0.2s ease; user-select: none; } .gpt-aw-btn:hover { background: #0077ed; } .aw-load-card { background: transparent; border: none; box-shadow: none; padding: 2px 0; color: #1F2937; font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 12px; font-weight: 600; text-shadow: 0 1px 3px rgba(255,255,255,0.95), 0 0 6px rgba(255,255,255,0.9); transition: opacity 0.25s ease; user-select: none; } .aw-load-card.is-done { color: #1E8E3E; } .aw-load-card.is-warn { color: #D97706; } .aw-load-card.is-hiding { opacity: 0; pointer-events: none; }",
         });
 
         $("#gpt-aw-container")?.remove();
@@ -111,33 +112,18 @@
         });
         loadCard.setAttribute("role", "status");
         loadCard.setAttribute("aria-live", "polite");
-        el("div", { className: "aw-load-spin", parent: loadCard });
-        const loadBody = el("div", { className: "aw-load-body", parent: loadCard });
-        const loadTop = el("div", { className: "aw-load-top", parent: loadBody });
-        const loadTitle = el("span", {
-            className: "aw-load-title",
-            parent: loadTop,
-        });
-        const loadStep = el("span", {
-            className: "aw-load-step",
-            parent: loadTop,
-        });
-        const loadBar = el("div", { className: "aw-load-bar", parent: loadCard });
 
-        const setLoading = (msg, step, pct) => {
+        const setLoading = (msg) => {
             if (cancelled) return;
-            loadTitle.textContent = msg;
-            loadStep.textContent = step;
-            loadBar.style.width = `${pct}%`;
+            loadCard.textContent = msg;
         };
 
         const finishLoading = (state, msg, delay = 900) => {
             if (cancelled) return;
             loadCard.classList.remove("is-done", "is-warn");
             loadCard.classList.add(state === "warn" ? "is-warn" : "is-done");
-            loadTitle.textContent = msg;
-            loadStep.textContent = state === "warn" ? "!" : "✓";
-            loadBar.style.width = "100%";
+            loadCard.textContent =
+                state === "warn" ? `! ${msg}` : `✓ ${msg}`;
             clearTimeout(hideTimer);
             clearTimeout(fadeTimer);
             hideTimer = setTimeout(() => {
@@ -151,7 +137,93 @@
             }, delay);
         };
 
-        setLoading("Loading conversion data...", "1/3", 30);
+        const ensure500Rows = async () => {
+            const btn = $(
+                'pagination-bar [aria-label*="Show rows"], pagination-bar dropdown-button [buttondecorator], pagination-bar dropdown-button .button',
+            );
+            if (!btn) return;
+            const curText = $(".button-text", btn)?.textContent?.trim();
+            if (
+                curText === "500" ||
+                btn.getAttribute("aria-label")?.includes("500")
+            )
+                return;
+
+            setLoading("Showing 500 rows...");
+            const prevCount = $$(".particle-table-row").length;
+            const prevRange =
+                $("pagination-bar .selected")?.innerText?.trim() || "";
+            btn.click();
+
+            const popupId = btn.getAttribute("aria-controls");
+            const findOpt = () => {
+                const scope =
+                    (popupId && document.getElementById(popupId)) || document;
+                const items = $$(
+                    'material-select-dropdown-item, [role="option"], material-list-item',
+                    scope,
+                );
+                const all = items.length
+                    ? items
+                    : $$(
+                          'material-select-dropdown-item, [role="option"], .acx-overlay-container material-list-item',
+                      );
+                const matches = all.filter(
+                    (n) => n.textContent?.trim() === "500",
+                );
+                return (
+                    matches.find(
+                        (n) =>
+                            !("getBoundingClientRect" in n) ||
+                            n.getBoundingClientRect().width > 0,
+                    ) ||
+                    matches[0] ||
+                    null
+                );
+            };
+
+            let opt500 = null;
+            for (let i = 0; i < 15 && !(opt500 = findOpt()); i++) {
+                await wait(100);
+                if (cancelled) return;
+            }
+            if (!opt500) {
+                if (btn.getAttribute("aria-expanded") === "true") btn.click();
+                return;
+            }
+
+            opt500.click();
+
+            let stableTicks = 0;
+            let lastCount = prevCount;
+            for (let i = 0; i < 25; i++) {
+                await wait(200);
+                if (cancelled) return;
+                const nowBtnText = $(".button-text", btn)?.textContent?.trim();
+                const nowCount = $$(".particle-table-row").length;
+                const nowRange =
+                    $("pagination-bar .selected")?.innerText?.trim() || "";
+                const loadingBar = $(
+                    "conversion-container-loader .progress-bar",
+                )?.children.length;
+
+                const changed =
+                    nowBtnText === "500" ||
+                    nowCount !== prevCount ||
+                    nowRange !== prevRange;
+                if (changed && !loadingBar) {
+                    if (nowCount === lastCount) {
+                        stableTicks++;
+                        if (stableTicks >= 2) break;
+                    } else {
+                        stableTicks = 0;
+                    }
+                }
+                lastCount = nowCount;
+            }
+        };
+
+        setLoading("Loading conversion data...");
 
         let data;
         for (
@@ -177,14 +249,15 @@
             clickedGoals
                 ? "Opening Goals & Diagnostics..."
                 : "Waiting for Diagnostics view...",
-            "2/3",
-            65,
         );
 
         for (let i = 0; i < 25 && !$('[id*="diagnosticsHome"]'); i++) {
             await wait(200);
             if (cancelled) return;
         }
+
+        await ensure500Rows();
+        if (cancelled) return;
 
         const rawData = typeof data === "string" ? data : JSON.stringify(data);
         const uniqueIds = [
@@ -260,22 +333,29 @@
                 ).test(diagData),
             );
 
-        setLoading("Formatting conversion rows...", "3/3", 90);
+        setLoading("Formatting conversion rows...");
         decorateTimer = setTimeout(() => {
             if (cancelled) return;
             try {
                 for (const cell of $$(".conversion-name-cell .internal")) {
                     const row = cell.closest(".particle-table-row");
-                    if (
+                    const sourceCell =
                         row &&
-                        !$('[essfield="aggregated_conversion_source"]', row)
-                            ?.innerText?.toLowerCase()
-                            .includes("web")
-                    ) {
+                        $('[essfield="aggregated_conversion_source"]', row);
+                    const origSource = sourceCell
+                        ? (sourceCell.dataset.origSource ||=
+                              sourceCell.innerText?.trim() || "")
+                        : "";
+
+                    if (row && !origSource.toLowerCase().includes("web")) {
                         row.classList.add("aw-hide");
                         continue;
                     }
-                    const originalText = cell.innerText?.trim() || "";
+                    const originalText = (
+                        cell.dataset.originalId ||
+                        cell.innerText ||
+                        ""
+                    ).trim();
                     const num = originalText.match(/\d+/)?.[0];
                     if (num) cell.dataset.originalId = num;
                     const convActionId =
@@ -303,12 +383,32 @@
                                 ]
                               : [];
 
-                    if (type && convId) {
-                        cell.textContent = convId;
-                        cell.classList.add(type);
-                        setupCopy(cell, convId);
+                    const host =
+                        $("conversion-source-cell", sourceCell) ||
+                        sourceCell ||
+                        cell.parentNode ||
+                        cell;
+                    if (sourceCell) sourceCell.classList.add("aw-src-cell");
+
+                    if (type && convId && sourceCell) {
+                        let badge = $(".aw-src-badge", host);
+                        if (!badge) {
+                            const labelNode = $("span", host);
+                            if (labelNode) {
+                                labelNode.textContent = convId;
+                                badge = labelNode;
+                            } else {
+                                host.textContent = "";
+                                badge = el("span", {
+                                    text: convId,
+                                    parent: host,
+                                });
+                            }
+                            badge.classList.add("aw-src-badge", type);
+                            badge.title = `Click to copy: ${convId}`;
+                            setupCopy(badge, convId);
+                        }
                     }
-                    const host = cell.parentNode || cell;
                     if (
                         (inDiag(convActionId) || inDiag(convId)) &&
                         !$(".aw-ec-badge", host)
