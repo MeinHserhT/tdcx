@@ -390,24 +390,14 @@
                         cell;
                     if (sourceCell) sourceCell.classList.add("aw-src-cell");
 
-                    if (type && convId && sourceCell) {
-                        let badge = $(".aw-src-badge", host);
-                        if (!badge) {
-                            const labelNode = $("span", host);
-                            if (labelNode) {
-                                labelNode.textContent = convId;
-                                badge = labelNode;
-                            } else {
-                                host.textContent = "";
-                                badge = el("span", {
-                                    text: convId,
-                                    parent: host,
-                                });
-                            }
-                            badge.classList.add("aw-src-badge", type);
-                            badge.title = `Click to copy: ${convId}`;
-                            setupCopy(badge, convId);
-                        }
+                    if (type && convId && sourceCell && !$(".aw-src-badge", host)) {
+                        const badge = el("span", {
+                            className: `aw-src-badge ${type}`,
+                            text: convId,
+                            title: `Click to copy: ${convId}`,
+                            parent: host,
+                        });
+                        setupCopy(badge, convId);
                     }
                     if (
                         (inDiag(convActionId) || inDiag(convId)) &&
