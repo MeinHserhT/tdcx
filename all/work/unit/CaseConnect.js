@@ -254,7 +254,7 @@
 		1: [["AS - Reschedule 1", "RESCHEDULE"], ["NI - Attempted Contact", "ATTEMPT_CONTACT"]],
 		2: AWAITING_OPTIONS,
 		3: AWAITING_OPTIONS,
-		7: [["NI - Awaiting Validation (Enhanced Conversion)", "EC"]], // EC follow-up = 1 calendar week
+		7: [["NI - Awaiting Validation (Enhanced Conversion)", "EC"]], // EC follow-up = 7 business days
 	};
 
 	// [background, text] per modal button, cycled.
@@ -454,6 +454,10 @@
 .qm-btn:active { transform: scale(0.96); }\n.qm-btn[data-busy] { opacity: 0.6; pointer-events: none; }
 #qm-flup-in { position: absolute; top: 50%; transform: translateY(-50%); right: 6px; width: 28px; height: 24px; padding: 0; border: none; border-radius: 6px; background: rgba(255, 255, 255, 0.95); color: #1D1D1F; font-weight: 700; font-size: 14px; text-align: center; box-shadow: inset 0 1px 2px rgba(0,0,0,0.06); transition: all 0.2s ease; z-index: 20; cursor: text; user-select: text; }
 #qm-flup-in:focus { outline: none; box-shadow: inset 0 1px 2px rgba(0,0,0,0.06), 0 0 0 2px #74B9FF; }
+#qm-flup-dd { position: absolute; bottom: calc(100% + 6px); right: 0; display: none; flex-direction: column; gap: 2px; min-width: 44px; padding: 4px; background: #FFF; border: 1px solid rgba(0,0,0,0.08); border-radius: 10px; box-shadow: 0 8px 20px rgba(0,0,0,0.14); z-index: 30; }
+.qm-flup-opt { border: none; border-radius: 7px; padding: 4px 10px; font-size: 13px; font-weight: 700; cursor: pointer; text-align: center; background: transparent; color: #1D1D1F; }
+.qm-flup-opt:hover { background: #E7F5FF; }
+.qm-flup-opt[data-active] { background: #99E9F2; color: #0C5460; }
 .qm-badge { display: none; position: absolute; top: -4px; right: -4px; background: #FF8787; border-radius: 9999px; padding: 2px 6px; font-size: 10px; font-weight: 700; line-height: 1; border: 1.5px solid #FFFFFF; color: #FFFFFF; }
 .qm-sig { margin: 12px 0; }
 .dock-container { max-height: 400px !important; overflow-y: auto !important; }
@@ -1351,8 +1355,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		await clickWait($(SEL.FOLLOW_UP), 150);
 		if (daysOffset > 0) {
 			const start = new Date();
-			// 7 = one calendar week (same weekday next week), not 7 business days
-			const diff = daysOffset === 7 ? 7 : dayDiff(start, addBusinessDays(start, daysOffset));
+			const diff = dayDiff(start, addBusinessDays(start, daysOffset));
 			let dayEl = await waitFor(SEL.TODAY);
 			for (let i = 0; i < diff && dayEl; i++)
 				dayEl = dayEl.nextElementSibling;
@@ -1413,7 +1416,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			}
 
 			const templateKey = await promptCaseType(daysOffset);
-			await setFollowUpDate(daysOffset);
+			await setFollowUpDate(templateKey === "WAITING_INPUT" ? 3 : daysOffset);
 			await openFullCaseLog();
 
 			// Step 4: read Case log data (SE IDs, verified tags)
@@ -1468,33 +1471,45 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				} catch { }
 			},
 		});
+		const flupWrap = el("div", { style: "position:relative;", parent: panel });
 		const flupBtn = el("div", {
 			text: "fl up:",
 			title: "Set Follow-up",
 			className: "qm-btn",
 			style: "background-color:#99E9F2;color:#0C5460;padding-right:44px;user-select:none;cursor:pointer;",
-			parent: panel,
+			parent: flupWrap,
 			onClick: () => executeFollowUp(flupBtn), // the input stops its own clicks from bubbling
 		});
+		const flupDd = el("div", { id: "qm-flup-dd", parent: flupWrap });
+		const showFlupDd = (on) => {
+			if (on)
+				for (const o of $$(".qm-flup-opt", flupDd))
+					o.toggleAttribute("data-active", o.textContent === flupIn.value);
+			flupDd.style.display = on ? "flex" : "none";
+		};
 		// Single-digit business-day offset; typing a digit replaces the value.
-		el("input", {
+		const flupIn = el("input", {
 			id: "qm-flup-in",
 			type: "text",
-			value: "2",
+			value: "3",
 			parent: flupBtn,
 			onmousedown: (e) => e.stopPropagation(),
 			onClick: (e) => {
 				e.stopPropagation();
 				e.target.select();
+				showFlupDd(true);
 			},
 			onfocus: (e) => e.target.select(),
 			onkeydown: (e) => {
-				if (e.key === "Enter") {
+				if (e.key === "Escape") showFlupDd(false);
+				else if (e.key === "Enter") {
 					e.preventDefault();
+					showFlupDd(false);
 					executeFollowUp(flupBtn);
 				} else if (/^[0-9]$/.test(e.key)) {
 					e.preventDefault();
 					e.target.value = e.key;
+					showFlupDd(false);
 				}
 			},
 			oninput: (e) => {
@@ -1502,6 +1517,23 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				e.target.value = d ? d.slice(-1) : "";
 			},
 		});
+		for (const d of [1, 3, 7])
+			el("button", {
+				type: "button",
+				text: String(d),
+				className: "qm-flup-opt",
+				parent: flupDd,
+				onClick: () => {
+					flupIn.value = String(d);
+					showFlupDd(false);
+				},
+			});
+		const onFlupOutside = (e) => {
+			if (!flupIn.contains(e.target) && !flupDd.contains(e.target))
+				showFlupDd(false);
+		};
+		document.addEventListener("mousedown", onFlupOutside, true);
+		cleanups.push(() => document.removeEventListener("mousedown", onFlupOutside, true));
 		const signBtn = el("button", {
 			text: "sign",
 			title: "Insert Signature at Cursor",
