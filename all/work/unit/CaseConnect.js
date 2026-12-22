@@ -188,7 +188,8 @@
 		IS_NEW: ".isnew", // un-crawled case: clicking it crawls data and renders the info fields
 		REFRESH_SNIPS: '[data-tab-id="case-snipit"]',
 		SHOT_CARD: ".cs-img-card[data-id]",
-		WRITE_CARD_FAB: '[aria-label="Create a write card" i]',
+		WRITE_CARD_FAB: '[aria-label="Create a write card" i], write-deck material-fab.trigger',
+		WRITE_CARDS: "write-deck card",
 		CREATE_NOTE: '[aria-label="Create new case note" i]',
 		CREATE_EMAIL: '[aria-label="Create new email" i]',
 		EMAIL_BODY: "#email-body-content",
@@ -1022,124 +1023,58 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		Boolean(tr.dataset.secHead || tr.cells?.[0]?.colSpan > 1);
 	const isTaskTypesRow = (tr) => /^[✕\s]*Task types:/i.test(cellText(tr, 0));
 
-	const isShown = (n) => Boolean(n && (n.offsetParent !== null || isVisible(n)));
-
-	const dispatchMouseChain = (startNode, types) => {
-		for (let n = startNode; n && n !== document.body; n = n.parentElement)
-			for (const t of types)
-				n.dispatchEvent(new MouseEvent(t, { bubbles: true }));
+	const isFabVisible = (n) => {
+		if (!n) return false;
+		const r = n.getBoundingClientRect();
+		return (
+			r.width > 0 &&
+			r.height > 0 &&
+			getComputedStyle(n).visibility !== "hidden"
+		);
 	};
 
-	const getWriteCardFab = () =>
-		$$(SEL.WRITE_CARD_FAB).find(isShown) ||
-		visibleOr(SEL.WRITE_CARD_FAB) ||
-		visibleOr("write-deck material-fab.trigger") ||
-		visibleOr("write-deck material-fab material-icon i")?.closest("material-fab") ||
-		null;
-
-	const getWriteCardPane = (fab) => {
-		const owns = fab?.getAttribute("aria-owns");
-		return owns ? document.getElementById(owns) : null;
-	};
-
-	const openWriteCardMenu = async (fab, isReady) => {
-		if (!fab) return false;
-		if (isReady()) return true;
-		const startNode = $("material-icon i", fab) || fab;
-		// Stage 1: exact MouseEvent hover chain proven on live Connect Cases + 350ms settle wait so the speed-dial finishes opening before clicking.
-		dispatchMouseChain(startNode, [
-			"pointerenter",
-			"pointerover",
-			"mouseenter",
-			"mouseover",
-		]);
-		await sleep(350);
-		if (isReady() || (await waitFor(isReady, 1000).catch(() => null)))
-			return true;
-		// Stage 2: leave-reset and re-hover if hover state was stuck from a previous action.
-		dispatchMouseChain(startNode, [
-			"pointerout",
-			"mouseout",
-			"pointerleave",
-			"mouseleave",
-		]);
-		await sleep(150);
-		dispatchMouseChain(startNode, [
-			"pointerenter",
-			"pointerover",
-			"mouseenter",
-			"mouseover",
-		]);
-		await sleep(350);
-		if (isReady() || (await waitFor(isReady, 1000).catch(() => null)))
-			return true;
-		// Stage 3: fallback click trigger only if hover failed to reveal the action button.
-		if (fab.getAttribute("aria-expanded") !== "true") {
-			fab.focus?.();
-			($("material-icon i", fab) || fab).click();
-			await sleep(350);
-			if (isReady() || (await waitFor(isReady, 1000).catch(() => null)))
-				return true;
-		}
-		return false;
-	};
-
-	const clickWriteCardAction = async (
-		actionSel,
-		{ fallbackSel = "", iconRe = null } = {},
-	) => {
-		const fab = getWriteCardFab();
-		const findIn = (root) => {
-			const pick = (sel) => $$(sel, root).find(isShown) || null;
-			let hit = pick(actionSel) || (fallbackSel ? pick(fallbackSel) : null);
-			if (!hit && iconRe && root !== document) {
-				const fabs = $$("material-fab, button, [role='button']", root);
-				hit = fabs.find((b) => {
-					if (!isShown(b)) return false;
-					const iconTxt = $("material-icon i, i", b)?.textContent?.trim() || "";
-					const aria = b.getAttribute("aria-label") || "";
-					return iconRe.test(iconTxt) || iconRe.test(aria);
-				});
+	// Clicks the "+" FAB directly (retries if menu closes mid-way) and returns the newly added write-deck <card>.
+	const clickFabAction = async (actionSel, label, maxRetries = 2) => {
+		for (let attempt = 1; attempt <= maxRetries; attempt++) {
+			let actionBtn = $$(actionSel).find(isFabVisible);
+			if (!actionBtn) {
+				const fab = $$(SEL.WRITE_CARD_FAB).find(isFabVisible);
+				if (!fab) {
+					console.warn(`CaseConnect [${label}]: write-card "+" button not found`);
+					return null;
+				}
+				fab.click();
+				actionBtn = await waitFor(
+					() => $$(actionSel).find(isFabVisible),
+					1500,
+				).catch(() => null);
 			}
-			return hit || null;
-		};
-		const findVisible = () => {
-			const pane = getWriteCardPane(fab);
-			return (pane && findIn(pane)) || findIn(document);
-		};
-
-		let btn = findVisible();
-		if (!btn && fab) {
-			await openWriteCardMenu(fab, findVisible);
-			btn = findVisible() || (await waitFor(findVisible, 700).catch(() => null));
+			if (actionBtn) {
+				const beforeCards = new Set($$(SEL.WRITE_CARDS));
+				actionBtn.click();
+				const newCard = await waitFor(
+					() => $$(SEL.WRITE_CARDS).find((c) => !beforeCards.has(c)),
+					3000,
+				).catch(() => null);
+				if (newCard) return newCard;
+			}
+			console.warn(
+				`CaseConnect [${label}]: menu closed or card not opened (attempt ${attempt}), retrying...`,
+			);
+			await sleep(400);
 		}
-		if (!btn) {
-			console.warn("CaseConnect: write-card action not found:", actionSel, {
-				hasFab: Boolean(fab),
-				expanded: fab?.getAttribute("aria-expanded"),
-				owns: fab?.getAttribute("aria-owns"),
-				fabs: $$("material-fab").map((f) => ({
-					aria: f.getAttribute("aria-label"),
-					vis: isShown(f),
-				})),
-			});
-			return false;
-		}
-		const clickTarget = $("material-icon i, i", btn) || btn;
-		await clickWait(clickTarget, 400);
-		return true;
+		return null;
 	};
 
-	const insertNote = async (templateHTML, replaceExisting) => {
-		let caseNote = getVisibleCaseNote();
+	const insertNote = async (templateHTML, replaceExisting, forceNew = false) => {
+		let caseNote = forceNew ? null : getVisibleCaseNote();
 		if (!caseNote) {
-			await clickWriteCardAction(SEL.CREATE_NOTE, {
-				fallbackSel: "div:nth-child(4) > material-fab i",
-				iconRe: /case\s*note|note_add|sticky_note|description/i,
-			});
-			caseNote = await waitFor(getVisibleCaseNote, 2000).catch(
-				() => null,
-			);
+			const newCard = await clickFabAction(SEL.CREATE_NOTE, "CASE NOTE");
+			caseNote = await waitFor(
+				() =>
+					(newCard && $(SEL.CASE_NOTE, newCard)) || getVisibleCaseNote(),
+				2500,
+			).catch(() => null);
 		}
 		if (!caseNote) return false;
 		const html = toSafeHTML(templateHTML);
@@ -1737,37 +1672,40 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	const isReadOnlyLogNode = (n) =>
 		Boolean(n?.closest?.("read-deck, .message-body-panel, .message-body"));
-	const getVisibleEmailBody = () =>
-		$$(SEL.EMAIL_BODY).find(
+	const getVisibleEmailBody = (root = document) =>
+		$$(SEL.EMAIL_BODY, root).find(
 			(n) =>
-				isShown(n) &&
+				isFabVisible(n) &&
 				!isReadOnlyLogNode(n) &&
 				(n.isContentEditable || Boolean(n.closest('[contenteditable="true"]'))),
 		) || null;
-	const getVisibleEmailEditor = () =>
-		$$(SEL.EMAIL_EDITOR).find(
-			(n) => isShown(n) && !isReadOnlyLogNode(n) && n.isContentEditable,
-		) || null;
+	const getVisibleEmailEditor = (root = document) =>
+		$$(SEL.EMAIL_EDITOR, root).find(
+			(n) => isFabVisible(n) && !isReadOnlyLogNode(n) && n.isContentEditable,
+		) ||
+		(root !== document
+			? $$('[contenteditable="true"]', root).find(
+					(n) => isFabVisible(n) && !isReadOnlyLogNode(n) && n.isContentEditable,
+				) || null
+			: null);
 
 	const createSubStatusEmail = async (templateKey, ctx) => {
 		const tpl = EMAIL_TEMPLATES[templateKey];
 		if (!tpl) return false;
-		let targetBody = getVisibleEmailBody();
-		for (let attempt = 0; attempt < 2 && !targetBody; attempt++) {
-			if (attempt > 0) await sleep(400);
-			const clicked = await clickWriteCardAction(SEL.CREATE_EMAIL, {
-				fallbackSel: '[aria-label*="new email" i]',
-				iconRe: /^(email|mail|mail_outline|drafts)$|new\s*email/i,
-			});
-			if (!clicked) continue;
-			await waitFor(
-				() => getVisibleEmailBody() || getVisibleEmailEditor(),
-				attempt === 0 ? 2500 : 3500,
-			).catch(() => null);
-			targetBody = getVisibleEmailBody();
-			if (!targetBody && getVisibleEmailEditor()) break;
-		}
-		const editor = targetBody ? null : getVisibleEmailEditor();
+		const newCard = await clickFabAction(SEL.CREATE_EMAIL, "EMAIL");
+		const scope = newCard || document;
+		await waitFor(
+			() =>
+				getVisibleEmailBody(scope) ||
+				getVisibleEmailBody() ||
+				getVisibleEmailEditor(scope),
+			5000,
+		).catch(() => null);
+		const targetBody =
+			getVisibleEmailBody(scope) || getVisibleEmailBody();
+		const editor = targetBody
+			? null
+			: getVisibleEmailEditor(scope) || getVisibleEmailEditor();
 		if (!targetBody && !editor) {
 			console.warn(
 				"CaseConnect: email composer / #email-body-content not found",
@@ -1949,14 +1887,14 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				seIds,
 				screenshots,
 			});
-			await insertNote(html, true);
+			await insertNote(html, true, true);
 			const finalDomTasks = overviewTasks || scrapeDomTasks();
 			const resolvedCfg = resolveTemplate(templateKey, finalDomTasks, isAppt5DaysBefore());
 			const finalTaskVal = finalDomTasks || resolvedCfg?.taskTypes || "NA";
 			const emailTagName = tagsForTasks(finalTaskVal);
 			if (EMAIL_TEMPLATES[templateKey]) {
 				try {
-					await sleep(500);
+					await sleep(600);
 					await createSubStatusEmail(templateKey, {
 						caseId: caseId || scrapeCaseId(),
 						advertiserName,
