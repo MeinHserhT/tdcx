@@ -4,7 +4,12 @@
     /* ============================================================
      * SHARED CORE
      * ============================================================ */
+    const DASH_HOSTS = new Set(["casemon2.corp.google.com"]);
+    const isDashHost = DASH_HOSTS.has(location.hostname.toLowerCase());
+
     const G = (window.__OMNITOOL__ ||= {});
+    if (!isDashHost && G.loadingAt && Date.now() - G.loadingAt < 10000) return;
+
     try {
         G.teardown?.();
     } catch (e) {
@@ -44,7 +49,22 @@
                 } catch {}
             }
         }
-        return (G.tt = policy || pass);
+        const def = window.trustedTypes?.defaultPolicy;
+        const prev = G.tt;
+        return (G.tt = policy || {
+            createHTML: (s) =>
+                prev?.createHTML
+                    ? prev.createHTML(s)
+                    : def?.createHTML
+                      ? def.createHTML(s)
+                      : s,
+            createScriptURL: (s) =>
+                prev?.createScriptURL
+                    ? prev.createScriptURL(s)
+                    : def?.createScriptURL
+                      ? def.createScriptURL(s)
+                      : s,
+        });
     })();
     const toSafeHTML = (html) => TT.createHTML(html);
     const toSafeURL = (url) => TT.createScriptURL(url);
@@ -157,7 +177,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Alegreya:wght@700&family=Cookie&family=Lexend:wght@700&family=Fraunces&display=swap');
 #cm-root, #cm-root * { box-sizing: border-box; font-family: "Lexend", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-weight: 700 !important; }
 #cm-root { position: fixed; height: 100%; width: 100%; top: 0; right: 0; background-color: rgba(0, 0, 0, 0.45); z-index: 9999; display: flex; justify-content: flex-end; align-items: center; padding: 20px; pointer-events: none; }
-#cm-root .cm-wrap { position: relative; pointer-events: auto; width: 100%; max-width: 320px; height: auto; max-height: 95vh; background: rgba(255, 255, 255, 0.88); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border-radius: 20px; box-shadow: 0 16px 40px rgba(0,0,0,0.08), 0 1px 3px rgba(0,0,0,0.02); padding: 16px; border: 1px solid rgba(255, 255, 255, 0.8); color: #1D1D1F; transition: max-width 0.25s cubic-bezier(0.16, 1, 0.3, 1), all 0.3s cubic-bezier(0.16, 1, 0.3, 1); display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+#cm-root .cm-wrap { position: relative; pointer-events: auto; width: 100%; max-width: 320px; height: auto; max-height: 95vh; background: rgba(255, 255, 255, 0.88); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border-radius: 20px; box-shadow: 0 16px 40px rgba(0,0,0,0.08), 0 1px 3px rgba(0,0,0,0.02); padding: 16px; border: 1px solid rgba(255, 255, 255, 0.8); color: #1D1D1F; transition: max-width 0.25s cubic-bezier(0.16, 1, 0.3, 1); display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
 #cm-root .cm-wrap.cm-full { max-width: 400px; }
 #cm-root .cm-close { position: absolute; top: 10px; right: 10px; background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(10px); border: 1px solid rgba(0,0,0,0.06); cursor: pointer; z-index: 20; border-radius: 50%; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.08); transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); }
 #cm-root .cm-close:hover { background: #FFFFFF; transform: scale(1.08); }
@@ -216,17 +236,17 @@
 #cm-root .st-coffee-break { background: rgba(255, 244, 230, 0.7); color: #78350F; } #cm-root .st-coffee-break .row-status { color: #C77000; }
 #cm-root .st-lunch-break { background: rgba(255, 250, 230, 0.7); color: #713F12; } #cm-root .st-lunch-break .row-status { color: #A16207; }
 #cm-root .st-break { background: rgba(242, 242, 247, 0.7); color: #374151; } #cm-root .st-break .row-status { color: #636366; }
-[animation="breathe"] { animation: breathe 2s infinite ease-in-out; }
+#cm-root [animation="breathe"] { animation: breathe 2s infinite ease-in-out; }
 @keyframes breathe { 0%, 100% { transform: scale(1); opacity: 0.8; } 50% { transform: scale(1.15); opacity: 1; } }
-[animation="rock"] { animation: rock 3s infinite ease-in-out; transform-origin: bottom center; }
+#cm-root [animation="rock"] { animation: rock 3s infinite ease-in-out; transform-origin: bottom center; }
 @keyframes rock { 0%, 100% { transform: rotate(-10deg); } 50% { transform: rotate(10deg); } }
-[animation="bounce-y"] { animation: bounce-y 1.5s infinite ease-in-out; }
+#cm-root [animation="bounce-y"] { animation: bounce-y 1.5s infinite ease-in-out; }
 @keyframes bounce-y { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
-[animation="ring"] { animation: ring 2s infinite ease-in-out; }
+#cm-root [animation="ring"] { animation: ring 2s infinite ease-in-out; }
 @keyframes ring { 0%, 100% { transform: rotate(0); } 10%, 30%, 50% { transform: rotate(12deg); } 20%, 40%, 60% { transform: rotate(-12deg); } 70% { transform: rotate(0); } }
-[animation="fly"] { animation: fly 2.5s infinite ease-in-out; }
+#cm-root [animation="fly"] { animation: fly 2.5s infinite ease-in-out; }
 @keyframes fly { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(3px, -3px); } }
-[animation="fade-pulse"] { animation: fade-pulse 3s infinite ease-in-out; }
+#cm-root [animation="fade-pulse"] { animation: fade-pulse 3s infinite ease-in-out; }
 @keyframes fade-pulse { 0%, 100% { opacity: 0.4; transform: scale(0.95); } 50% { opacity: 1; transform: scale(1.05); } }
 #cm-root .cm-list::-webkit-scrollbar { width: 4px; }
 #cm-root .cm-list::-webkit-scrollbar-track { background: transparent; }
@@ -309,6 +329,57 @@
                 groups.at(-1).rows.push(a);
             }
 
+            const listEl = q(`#cm-list-${suffix}`);
+            const structKey = `${full ? 1 : 0}|${groups
+                .map(
+                    (g) =>
+                        `${g.label}:${g.rows
+                            .map(
+                                (a) =>
+                                    `${a.ldap}\0${a.statusKey}\0${a.displayStatus}\0${a.s1}\0${a.s2}\0${a.img}`,
+                            )
+                            .join("\x1f")}`,
+                )
+                .join("\x1e")}`;
+
+            // Fast path: update timers and progress in place so CSS animations and avatars stay smooth.
+            if (listEl.dataset.structKey === structKey) {
+                const rowEls = $$(".cm-row", listEl);
+                if (rowEls.length === agents.length) {
+                    for (let i = 0; i < agents.length; i++) {
+                        const a = agents[i];
+                        const rowEl = rowEls[i];
+                        const st = STATUS[a.statusKey] || STATUS.default;
+                        const pct = `${Math.min((a.secs / st.max) * 100, 100).toFixed(1)}%`;
+                        if (rowEl.style.getPropertyValue("--progress") !== pct)
+                            rowEl.style.setProperty("--progress", pct);
+                        rowEl.classList.toggle("is-over", a.secs >= st.max);
+                        if (full) {
+                            const times = $$(".row-time", rowEl);
+                            const v0 = a.lastChange || "-";
+                            const v1 = a.inState || "-";
+                            if (times[0] && times[0].textContent !== v0)
+                                times[0].textContent = v0;
+                            if (times[1] && times[1].textContent !== v1)
+                                times[1].textContent = v1;
+                        } else {
+                            const timeEl = $(".row-time", rowEl);
+                            const subEl = $(".row-subtime", rowEl);
+                            const v0 = `${a.lastChange} `;
+                            const v1 = `(${a.inState})`;
+                            if (
+                                timeEl?.firstChild?.nodeType === 3 &&
+                                timeEl.firstChild.nodeValue !== v0
+                            )
+                                timeEl.firstChild.nodeValue = v0;
+                            if (subEl && subEl.textContent !== v1)
+                                subEl.textContent = v1;
+                        }
+                    }
+                    return;
+                }
+            }
+
             let html = full
                 ? '<div class="cm-cols"><div class="col-spacer"></div><div class="col-grid"><span>Agent</span><span>Last Change</span><span>In State</span><span></span></div></div>'
                 : "";
@@ -348,7 +419,8 @@
                 html += `<div class="cm-group"><div class="grp-lbl ${g.isUser ? "is-me" : ""}">${esc(g.label)}</div><div class="grp-stack">${rowsHtml}</div></div>`;
             }
 
-            q(`#cm-list-${suffix}`).innerHTML = toSafeHTML(html);
+            listEl.innerHTML = toSafeHTML(html);
+            listEl.dataset.structKey = structKey;
         };
 
         const prio = (a) => (STATUS[a.statusKey] || STATUS.default).prio;
@@ -371,7 +443,8 @@
                             displayStatus = "Break";
                         const statusKey = displayStatus
                             .toLowerCase()
-                            .replace(/\s+/g, "-");
+                            .replace(/\s+/g, "-")
+                            .replace(/[^a-z0-9-]/g, "");
                         const p = `${txt(c[10])},${txt(c[13])}`;
                         const pool =
                             p.includes("3028872") || p.includes("3014937")
@@ -434,7 +507,7 @@
         cleanups.push(stopDash);
 
         root.addEventListener("click", (e) => {
-            if (e.target.closest(".cm-close")) return stopDash();
+            if (e.target.closest(".cm-close")) return G.teardown();
             if (isAdmin && e.target.closest("#cm-layout-toggle")) {
                 full = !full;
                 q("#cm-wrap-shell").classList.toggle("cm-full", full);
@@ -443,6 +516,7 @@
             }
         });
 
+        window.__TDCX_FEATURE__ = "Dash";
         update();
     };
 
@@ -470,10 +544,34 @@
                 }
                 if (p?.trim()) return p.replace(/['"]+/g, "").trim();
             } catch {}
-            return "Unknown";
+            return (
+                $("[alt='profile photo']")?.src?.match(/photos\/([^/?]+)/)?.[1] ||
+                "Unknown"
+            );
+        };
+
+        $("#omnitool-loader-status")?.remove();
+        const statusEl = document.createElement("div");
+        statusEl.id = "omnitool-loader-status";
+        statusEl.setAttribute("role", "status");
+        statusEl.setAttribute("aria-live", "polite");
+        statusEl.style.cssText =
+            "position:fixed;bottom:20px;left:20px;z-index:2147483647;padding:2px 0;color:#1F2937;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:12px;font-weight:600;text-shadow:0 1px 3px rgba(255,255,255,0.95),0 0 6px rgba(255,255,255,0.9);pointer-events:none;user-select:none;";
+        statusEl.textContent = "Loading Omnitool...";
+        (document.body || document.documentElement).appendChild(statusEl);
+
+        let settled = false;
+        let loadTimer = null;
+        const clearLoader = () => {
+            if (settled) return;
+            settled = true;
+            G.loadingAt = 0;
+            clearTimeout(loadTimer);
+            statusEl.remove();
         };
 
         const launchFallback = () => {
+            clearLoader();
             console.warn("TDCX: CSP detected. Opening standalone window.");
             window.open(
                 `${APP_URL}?page=standalone&${hostQ}&user=${encodeURIComponent(getLdap())}&from=${encodeURIComponent(location.href)}`,
@@ -482,14 +580,26 @@
             );
         };
 
+        G.loadingAt = Date.now();
+        loadTimer = setTimeout(() => {
+            if (settled) return;
+            G.loadingAt = 0;
+            statusEl.style.color = "#D97706";
+            statusEl.textContent = "! Omnitool load timed out";
+            loadTimer = setTimeout(clearLoader, 2500);
+        }, 12000);
+        cleanups.push(clearLoader);
+
         try {
             $("#omnitool-tdcx-loader")?.remove(); // avoid stacking script tags on re-run
             const s = document.createElement("script");
             s.id = "omnitool-tdcx-loader";
             s.src = toSafeURL(rawUrl);
             s.onerror = launchFallback;
-            s.onload = () =>
+            s.onload = () => {
+                clearLoader();
                 console.log(`TDCX: loaded ${window.__TDCX_FEATURE__ || ""}`);
+            };
             mountPoint().appendChild(s);
             cleanups.push(() => s.remove());
         } catch (err) {
@@ -507,9 +617,6 @@
             console.error(`Omnitool: ${name} failed`, e);
         }
     };
-
-    const DASH_HOSTS = new Set(["casemon2.corp.google.com"]);
-    const isDashHost = DASH_HOSTS.has(location.hostname.toLowerCase());
 
     if (isDashHost) {
         // Dash needs document.body, so wait for the DOM if it's still loading
