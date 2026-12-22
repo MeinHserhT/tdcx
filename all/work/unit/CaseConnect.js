@@ -1,23 +1,3 @@
-/**
- * CaseConnect (Omnitool) – helper bookmarklet for Connect Cases.
- *
- * Map (search "// ==="):
- *   1. Bootstrap    – safe re-run: tears down the previous instance
- *   2. Utils        – generic DOM / string / date helpers
- *   3. Config       – selectors, task types, sub-status tree, note/email templates, styles
- *   4. Scrapers     – read case data from the page (read-only)
- *   5. Note builder – case-note table HTML
- *   6. Note editing – insert note, EC rows, delete row, clear "NA", strip on submit
- *   7. UI           – sub-status modal, task-type picker, signature
- *   8. Follow-up    – the "fl up" workflow
- *   9. Panel + init
- *
- * Editing rules:
- *   - New sub-status preset: add it to NOTE_TEMPLATES and reference its key in STEP_OPTIONS.
- *   - New sub-status email: add { title, icon, body, footer?, afterFooter? } to EMAIL_TEMPLATES (tokens: {adv}, {caseId}, {company}, {days}, {tag}, {url}).
- *   - New page selector: add it to SEL, never inline it.
- *   - Anything to undo on re-run (listeners, timers, observers) must be pushed to `cleanups`.
- */
 (() => {
 	"use strict";
 
@@ -25,9 +5,7 @@
 	const G = (window.__OMNITOOL__ ||= {});
 	try {
 		G.teardown?.();
-	} catch (e) {
-		console.warn("Omnitool: cleanup failed", e);
-	}
+	} catch { }
 	const cleanups = [];
 	G.teardown = () => {
 		while (cleanups.length)
@@ -41,6 +19,8 @@
 		closeTaskPop: null,
 		closeModal: null,
 		lastStrippedAt: 0,
+		qplusCache: [],
+		qplusCrawledAt: 0,
 	};
 
 	// === 2. Utils ===
@@ -103,11 +83,10 @@
 		const d = new Date(from);
 		for (let c = 0; c < n;) {
 			d.setDate(d.getDate() + 1);
-			if (d.getDay() % 6 !== 0) c++; // skip Sat (6) and Sun (0)
+			if (d.getDay() % 6 !== 0) c++;
 		}
 		return d;
 	};
-	// Accepts epoch ms, "YYYY-MM-DD" or "DD/MM/YYYY"-like strings. Returns a valid Date or null.
 	const parseDate = (val) => {
 		if (!val) return null;
 		let d = null;
@@ -148,7 +127,6 @@
 	};
 	const visibleOr = (sel) => $$(sel).find(isVisible) || $(sel);
 
-	// Polls until `test` (selector string or function) returns something truthy.
 	const waitFor = async (test, ms = 5000) => {
 		const check = typeof test === "function" ? test : () => $(test);
 		for (let t = 0; t < ms; t += 100) {
@@ -164,10 +142,20 @@
 	};
 
 	// === 3. Config ===
-	const OWNER_LDAP = "vongoc"; // panel extras + auto-insert only for this user
+	const OWNER_LDAP = "vongoc";
 	const SIG_KEY = "__signature_name";
 	const AUTO_INSERT_MS = 16000;
 	const AUTO_REMOVE_MS = 6000;
+	const QPLUS_EXT_ID = "gnhkacnhcenacadhaohjdkmkgfikdkoh";
+	const QPLUS_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+	const GAUGE_FIXED_ID_1 = "afffa910-23c5-440e-8896-7e794cc3b450";
+	const GAUGE_POOLS = {
+		live_transfer: ["a3ccf987-96f8-451e-a5b7-f38dd9db9145", "0a1eb689-3d63-43b6-bb2b-7c16d347a927"],
+		tag_case: ["989136c7-87f6-46f6-b8bc-448940f7c5ec", "6d45b3c6-c6b1-41f1-b9be-e83579353634"],
+		shopping: ["baf198c8-52d3-4ade-b095-fbfa00264527", "ba134e21-1d71-45e5-a503-435fd96a95bb"],
+		lead_gen: ["be60accb-28e6-44d6-a3b0-efd2dda1a023", "e8c82060-980d-47cc-a976-353c68bbb85d"],
+		lead_gen_ecl: ["28371a12-9518-4913-9b07-72ce35ac5f7e", "f1181493-5148-4b64-9854-e592e35890e9"],
+	};
 
 	const SEL = {
 		CASE_NOTE: '[aria-label="Case Note"]',
@@ -185,9 +173,10 @@
 		DESC: '.qm-desc, [data-qm-desc], [style*="#5f6368"], [style*="95, 99, 104"]',
 		TASK_PICK: ".qm-task-pick, [data-task-pick]",
 		SUBMIT: '[debug-id="submit-button"]',
-		IS_NEW: ".isnew", // un-crawled case: clicking it crawls data and renders the info fields
+		IS_NEW: ".isnew",
 		REFRESH_SNIPS: '[data-tab-id="case-snipit"]',
 		SHOT_CARD: ".cs-img-card[data-id]",
+		QPLUS_LINK: 'a[href*="gauge.corp.google.com/evaluation/"]',
 		WRITE_CARD_FAB: '[aria-label="Create a write card" i], write-deck material-fab.trigger',
 		WRITE_CARDS: "write-deck card",
 		CREATE_NOTE: '[aria-label="Create new case note" i]',
@@ -199,7 +188,6 @@
 
 	const HL = { bg: "#ffe066", fg: "#c92a2a" };
 	const HL_STYLE = `background:${HL.bg};color:${HL.fg};font-weight:700;border-radius:4px;`;
-	// Everything we strip/unwrap before the note is submitted.
 	const HIGHLIGHT_SEL = [
 		".qm-hl",
 		"[data-qm-hl]",
@@ -234,7 +222,6 @@
 		"Shopping Onboarding",
 	];
 
-	// Shape: { [daysOffset]: Item[] }; Item = "label" | [label, templateKey] | [label, Item[]] (sub-menu)
 	const AWAITING_OPTIONS = [
 		["NI - Awaiting Inputs", "WAITING_INPUT"],
 		[
@@ -273,10 +260,9 @@
 		1: [["AS - Reschedule 1", "RESCHEDULE"], ["NI - Attempted Contact", "ATTEMPT_CONTACT"]],
 		2: AWAITING_OPTIONS,
 		3: AWAITING_OPTIONS,
-		7: [["NI - Awaiting Validation (Enhanced Conversion)", "EC"]], // EC follow-up = 7 business days
+		7: [["NI - Awaiting Validation (Enhanced Conversion)", "EC"]],
 	};
 
-	// [background, text] per modal button, cycled.
 	const PALETTE = [
 		["#A5D8FF", "#183B56"],
 		["#B2F2BB", "#1E5E2A"],
@@ -290,7 +276,6 @@
 	];
 	const NEUTRAL_BTN = ["#F1F3F5", "#495057"];
 
-	// Comment bullets: "{...}" parts are highlighted as placeholders for the agent to edit.
 	const BASE_COMMENTS = [
 		"Setup Conversion Linker",
 		"Guided the advertiser how to see the report",
@@ -353,7 +338,7 @@
 			comments: [
 				"Turn on GA4 User-Provided Data collection",
 				"Implemented GA4 UPD for { Purchase, Form Submit } via GTM / Gtag",
-				...GA4_COMMENTS, // already includes "Tested with Tag Assistant and Real time in GA4"
+				...GA4_COMMENTS,
 			],
 		},
 		REMARKETING: {
@@ -431,7 +416,6 @@
 			],
 		},
 	};
-	// Any "SO - ..." key without its own entry above.
 	const soTemplate = (subStatus) => ({
 		subStatus,
 		subStatusReason: "Implement Ads Conversion Tracking",
@@ -444,7 +428,6 @@
 			...BASE_COMMENTS,
 		],
 	});
-	// Tag names to use when none were crawled: the template's pairing, or else the task name itself.
 	const TASK_TAGS = Object.fromEntries(
 		[...Object.values(NOTE_TEMPLATES), soTemplate("")]
 			.filter((t) => t.taskTypes)
@@ -453,7 +436,6 @@
 	const tagsForTasks = (tasks) =>
 		uniq(String(tasks).split(",").map((t) => t.trim()).filter((t) => t && t !== "NA").map((t) => TASK_TAGS[t] || t)).join(", ") || "NA";
 
-	// SO close on an EC task 5+ days after the appointment = verification note.
 	const ecVerifiedOverride = (domTasks) => ({
 		taskTypes: domTasks,
 		tagsImplemented: "Ads Enhanced Conversions",
@@ -501,7 +483,6 @@
 		afterFooter:
 			'<div style="background: #f8f9f9; padding: 30px;"><p style="margin: 0 0 18px;">Trong thời gian chờ đợi, bạn có thể tìm hiểu thêm về cách Triển khai thẻ và nguồn cấp dữ liệu mua sắm thông qua các đường liên kết hữu ích sau.</p><p style="margin: 0 0 6px; font-weight: 700; color: #3c4043;">Nguồn tham khảo liên quan đến thẻ</p><ul style="margin: 0 0 18px; padding-left: 20px; line-height: 30px;"><li><a href="https://developers.google.com/gtagjs" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Dịch vụ hỗ trợ triển khai thẻ</a></li><li><a href="https://www.youtube.com/user/learnwithgoogle/playlists" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Google Ads</a></li><li><a href="https://www.youtube.com/user/googleanalytics" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Google Analytics</a></li></ul><p style="margin: 0 0 6px; font-weight: 700; color: #3c4043;">Nguồn hỗ trợ liên quan đến nguồn cấp dữ liệu Mua sắm</p><ul style="margin: 0; padding-left: 20px; line-height: 30px;"><li><a href="https://www.google.com/retail/" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Google cho Nhà bán lẻ</a></li><li><a href="https://www.google.com/retail/solutions/merchant-center/" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Google Merchant Center</a></li><li><a href="https://support.google.com/merchants/answer/188924?hl=vi" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Thiết lập tài khoản và nguồn cấp dữ liệu</a></li><li><a href="https://support.google.com/merchants/topic/7294606?hl=vi&amp;ref_topic=7294771" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Tối ưu hoá nguồn cấp dữ liệu</a></li><li><a href="https://support.google.com/merchants/answer/9199328?hl=en" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Các nền tảng của Google</a></li></ul></div>',
 	};
-	// Sub-status email copy only; rendered by buildEmailInnerHTML(). Tokens: {adv}, {caseId}, {company}, {days}, {tag}, {url}.
 	const EMAIL_TEMPLATES = {
 		IN_CONSULT: {
 			title: "Chúng tôi đang xem xét<br>trường hợp của bạn",
@@ -552,7 +533,7 @@
 		},
 	};
 	const NOTE_FONT = { family: "'Google Sans', sans-serif", size: "11pt" };
-	const COL = { label: "40%", value: "60%" }; // note table column widths: change here only
+	const COL = { label: "40%", value: "60%" };
 	const PANEL_CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Eczar:wght@400;600;700&display=swap');
 #qm-panel, #qm-panel *, #qm-modal-overlay, #qm-modal-overlay * { font-family: "Eczar", serif !important; }
@@ -598,7 +579,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	const getVisibleCaseNote = () => {
 		const visible = $$(SEL.CASE_NOTE).filter(isVisible);
-		// Prefer notes not covered by another layer (hit-test the centre point).
 		const onTop = visible.filter((n) => {
 			const r = n.getBoundingClientRect();
 			const hit = document.elementFromPoint(
@@ -704,9 +684,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			visibleOrAll(".message-body.note").flatMap((n) => {
 				if (!VERIFIED_RE.test(n.textContent)) return [];
 				const clone = n.cloneNode(true);
-				$$("br, p, div, li, tr", clone).forEach((b) => b.before("\n")); // keep line breaks in textContent
+				$$("br, p, div, li, tr", clone).forEach((b) => b.before("\n"));
 				const body = clone.textContent.replace(VERIFIED_PREFIX_RE, "");
-				// Lines look like: "- <action name>, <id of 10+ chars>, ..."
 				return [
 					...body.matchAll(
 						/(?:^|\n)\s*-\s*([^\n,|]+?)\s*(?:,|\|)\s*[A-Za-z0-9_-]{10,}\s*(?:,|\|)/g,
@@ -716,7 +695,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		).join(", ");
 
 
-	// One entry per unique .cs-img-card. Uses title attributes because the time's textContent also contains the "schedule" icon text.
 	const scrapeScreenshots = () =>
 		[...new Map(visibleOrAll(SEL.SHOT_CARD).map((c) => [c.dataset.id, c])).values()].map((card) => {
 			const img = $("img", card);
@@ -731,7 +709,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			};
 		});
 
-	const CASE_ID_RE = /\b(\d-\d{10,})\b/;
+	const CASE_ID_RE = /\b(\d{1,2}-\d{10,20})\b/;
 	const scrapeCaseId = () => {
 		const sources = [
 			location.href,
@@ -798,6 +776,254 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		);
 	};
 
+	const getLdap = () =>
+		$(SEL.PROFILE_PHOTO)?.src?.match(/photos\/([^/?]+)/)?.[1]?.toLowerCase() || "";
+
+	const safeParseJson = (raw) => {
+		if (!raw) return null;
+		if (typeof raw === "object") return raw;
+		let s = String(raw).trim();
+		if (s.startsWith(")]}'")) s = s.slice(4);
+		else if (s.startsWith(")]}")) s = s.slice(3);
+		s = s.replace(/^,/, "").replace(/^while\s*\(\s*1\s*\)\s*;?/, "").trim();
+		try { return JSON.parse(s); } catch { return null; }
+	};
+
+	const parseTsMs = (val) => {
+		if (!val) return 0;
+		if (val instanceof Date) return isNaN(val) ? 0 : val.getTime();
+		if (Array.isArray(val)) return parseTsMs(val[0]);
+		if (typeof val === "object") return parseTsMs(val.seconds ?? val._seconds ?? val.timestamp);
+		const n = Number(val);
+		if (n > 1e14 && n < 4e15) return Math.floor(n / 1000);
+		if (n > 1e11 && n < 4e12) return n;
+		if (n > 1.4e9 && n < 2.6e9) return Math.floor(n * 1000);
+		const d = parseDate(val);
+		return d ? d.getTime() : Date.parse(String(val)) || 0;
+	};
+
+	const extSend = (payload, ms = 2000) => {
+		const rt = typeof chrome !== "undefined" ? chrome?.runtime : null;
+		if (!rt?.sendMessage) return Promise.resolve({ connected: false, res: null });
+		return new Promise((resolve) => {
+			let done = false;
+			const finish = (v) => {
+				if (done) return;
+				done = true;
+				clearTimeout(timer);
+				resolve(v);
+			};
+			const timer = setTimeout(() => finish({ connected: false, res: null }), ms);
+			try {
+				rt.sendMessage(QPLUS_EXT_ID, payload, (res) =>
+					finish(rt.lastError ? { connected: false, res: null } : { connected: true, res: res ?? null }),
+				);
+			} catch {
+				finish({ connected: false, res: null });
+			}
+		});
+	};
+
+	const extGetStore = async (action, fallbackAction, key, ms = 1500) => {
+		const out = await extSend({ action, key }, ms);
+		if (!out.connected) return null;
+		if (out.res?.data != null) return safeParseJson(out.res.data) ?? out.res.data;
+		const legacy = await extSend({ action: fallbackAction, keys: [key] }, Math.min(ms, 900));
+		const data = legacy.res?.data ?? legacy.res;
+		return data && typeof data === "object" ? safeParseJson(data[key]) ?? data[key] ?? null : null;
+	};
+
+	const extFetchText = async (url, body, ms = 3500) => {
+		const headers = {
+			accept: "*/*",
+			"cache-control": "no-cache",
+			"content-type": "application/x-www-form-urlencoded;charset=UTF-8",
+			pragma: "no-cache",
+			"x-same-domain": "1",
+		};
+		const pick = (r) => {
+			if (!r) return null;
+			if (typeof r === "string") return r.trim() ? r : null;
+			const v = r.data ?? r.rawText ?? r.raw ?? r.json ?? r.body ?? r.text ?? r.content ?? r.result ?? r.response;
+			return v != null && v !== "" ? (typeof v === "string" ? v : JSON.stringify(v)) : null;
+		};
+		const out = await extSend({ action: "FETCH_DATA_FROM_WEB", apiUrl: url, method: "POST", headers, body, dataType: "text", responseType: "text" }, ms);
+		if (!out.connected) return null;
+		return pick(out.res) ?? pick((await extSend({ type: "FETCH_API", url, options: { method: "POST", headers, body } }, ms)).res);
+	};
+
+	const parseGaugeChunks = (rawText) => {
+		if (!rawText) return [];
+		let s = String(rawText).trim().replace(/^p?\)\]\}'?/, "").trim();
+		const payloads = [];
+		let buf = "";
+		for (const line of s.split(/\r?\n/)) {
+			const t = line.trim();
+			if (!t || /^\d+$/.test(t)) continue;
+			buf += (buf ? "\n" : "") + line;
+			try {
+				const parsed = JSON.parse(buf);
+				buf = "";
+				if (Array.isArray(parsed))
+					for (const item of parsed)
+						if (Array.isArray(item) && item[0] === "wrb.fr" && typeof item[2] === "string")
+							payloads.push(item[2]);
+			} catch { }
+		}
+		return payloads;
+	};
+
+	const parseGaugeEval = (sampleId, rawText) => {
+		const rpc = parseGaugeChunks(rawText)[0];
+		if (!rpc) return null;
+		const payload = safeParseJson(rpc);
+		const entries = Array.isArray(payload?.[4]) && payload[4].length ? payload[4] : payload?.[3];
+		if (!Array.isArray(entries) || !entries.length) return null;
+		const entry = Array.isArray(entries[0]) && typeof entries[0][0] === "string" ? entries : entries[0];
+		if (!Array.isArray(entry)) return null;
+		const meta = Array.isArray(entry[0]) ? entry[0] : [];
+		const caseId =
+			CASE_ID_RE.exec(String(meta[17] || ""))?.[1] ||
+			meta.reduce((acc, v) => acc || (typeof v === "string" ? CASE_ID_RE.exec(v)?.[1] : ""), "") ||
+			CASE_ID_RE.exec(JSON.stringify(entry[1] || ""))?.[1] ||
+			"";
+		const ts = parseTsMs(Number(meta[3] || meta[11] || 0));
+		return { sampleId, caseId, timestamp: ts, url: `https://gauge.corp.google.com/evaluation/${sampleId}` };
+	};
+
+	const QPLUS_SKIP_KEYS = new Set(["casedata", "gaugeData", "raw", "caseInfo", "caseDetails", "meta", "metadata", "updatedAt", "createdAt", "timestamp", "caseId"]);
+	const upsertQPlus = (map, entry) => {
+		if (!entry?.sampleId) return;
+		const prev = map.get(entry.sampleId);
+		if (!prev || entry.timestamp > prev.timestamp) map.set(entry.sampleId, entry);
+	};
+
+	const collectStoreQPlus = (storeObj, activeCase, matches, knownIds) => {
+		if (!storeObj || typeof storeObj !== "object") return;
+		const pushObj = (sidKey, obj, fallbackCase) => {
+			if (!obj || typeof obj !== "object") return;
+			const meta = obj.metadata && typeof obj.metadata === "object" ? obj.metadata : {};
+			const sid = String(obj.sampleId || meta.sampleId || meta.eventId || obj.id || sidKey || "").trim();
+			if (!QPLUS_UUID_RE.test(sid)) return;
+			knownIds.add(sid);
+			const cid = CASE_ID_RE.exec(String(meta.caseId || obj.caseId || fallbackCase || ""))?.[1] || fallbackCase;
+			if (cid !== activeCase) return;
+			const rawTs = meta.createTime || meta.createTimeMicros || meta.updateTime || meta.updateTimeMicros || obj.createTime || obj.createTimeMicros || obj.labelingTime || obj.LabelingTime || obj.timestamp || obj.updatedAt || obj.createdAt || obj.date || obj.workflow?.createTime || obj.workflow?.labelingTime || obj.workflow?.timestamp || obj.workflow?.date || 0;
+			upsertQPlus(matches, { sampleId: sid, caseId: cid, timestamp: parseTsMs(rawTs), url: obj.url || `https://gauge.corp.google.com/evaluation/${sid}` });
+		};
+		const scan = (container, fallbackCase) => {
+			if (!container || typeof container !== "object") return;
+			if (Array.isArray(container)) return container.forEach((v) => pushObj("", v, fallbackCase));
+			for (const [k, v] of Object.entries(container))
+				if (!QPLUS_SKIP_KEYS.has(k) && v && typeof v === "object")
+					pushObj(k, v, fallbackCase);
+		};
+		for (const [k, rec] of Object.entries(storeObj)) {
+			if (!rec || typeof rec !== "object") continue;
+			scan(rec, k);
+			scan(rec.evaluations, k);
+			scan(rec.samples, k);
+			if (rec.gaugeData && typeof rec.gaugeData === "object") {
+				scan(rec.gaugeData.raw?.samples, k);
+				scan(rec.gaugeData.samples, k);
+				scan(rec.gaugeData, k);
+			}
+		}
+	};
+
+	// shortcut: live Gauge crawl requires extension gnhkacnhcenacadhaohjdkmkgfikdkoh + gauge_wiz_data; falls back to NA if absent
+	const crawlGaugeLive = async (knownIds) => {
+		const wiz = await extGetStore("SESSION_GET", "GET_SESSION_STORAGE", "gauge_wiz_data");
+		const at = wiz?.SNlM0e || wiz?.atToken || wiz?.at;
+		const ldap = String(wiz?.oPEP7c || wiz?.ldap || getLdap()).split("@")[0].trim();
+		if (!at || !ldap) return [];
+		const st = safeParseJson(localStorage.getItem("gauge_crawler_settings"));
+		const pools = (Array.isArray(st?.categories) ? st.categories.filter((c) => GAUGE_POOLS[c]) : []);
+		const cats = pools.length ? pools : Object.keys(GAUGE_POOLS);
+		const tomorrow = new Date();
+		tomorrow.setDate(tomorrow.getDate() + 1);
+		const start = new Date(tomorrow);
+		start.setDate(tomorrow.getDate() - 14);
+		const range = [start.getTime() * 1000, tomorrow.getTime() * 1000];
+		const baseUrl = "https://gauge.corp.google.com/_/GaugeUi/data/batchexecute";
+		const queues = await Promise.all(
+			cats.map(async (cat) => {
+				try {
+					const [id2, id3] = GAUGE_POOLS[cat];
+					const src = encodeURIComponent(`/reports/${GAUGE_FIXED_ID_1}/${id2}/${id3}`);
+					const req = [[["cxEPNd", JSON.stringify([[GAUGE_FIXED_ID_1, id2, id3], 1, range, [ldap], null, null, [25], null, 1, 1]), null, "generic"]]];
+					const txt = await extFetchText(`${baseUrl}?rpcids=cxEPNd&source-path=${src}&hl=en&rt=c`, `f.req=${encodeURIComponent(JSON.stringify(req))}&at=${encodeURIComponent(at)}&`);
+					const lp = safeParseJson(parseGaugeChunks(txt)[0]);
+					return Array.isArray(lp?.[0]) ? lp[0].filter((id) => typeof id === "string" && QPLUS_UUID_RE.test(id)) : [];
+				} catch { return []; }
+			}),
+		);
+		const seen = new Set();
+		const candidates = [];
+		for (let i = 0; candidates.length < 40; i++) {
+			let added = false;
+			for (const q of queues) {
+				if (i < q.length && !seen.has(q[i])) {
+					seen.add(q[i]);
+					candidates.push(q[i]);
+					added = true;
+				}
+			}
+			if (!added) break;
+		}
+		const toFetch = candidates.filter((id) => !knownIds.has(id)).slice(0, 15);
+		const crawled = [];
+		for (let i = 0; i < toFetch.length; i += 5) {
+			const res = await Promise.all(
+				toFetch.slice(i, i + 5).map(async (sid) => {
+					try {
+						const req = [[["VrCtgf", JSON.stringify([sid]), null, "generic"]]];
+						const txt = await extFetchText(`${baseUrl}?rpcids=VrCtgf&source-path=${encodeURIComponent(`/evaluation/${sid}`)}&hl=en&rt=c`, `f.req=${encodeURIComponent(JSON.stringify(req))}&at=${encodeURIComponent(at)}&`);
+						return parseGaugeEval(sid, txt);
+					} catch { return null; }
+				}),
+			);
+			for (const e of res) if (e) crawled.push(e);
+		}
+		state.qplusCrawledAt = Date.now();
+		if (crawled.length) {
+			const merged = new Map();
+			for (const item of [...crawled, ...state.qplusCache])
+				if (item?.sampleId && !merged.has(item.sampleId)) merged.set(item.sampleId, item);
+			state.qplusCache = [...merged.values()].slice(0, 40);
+		}
+		return state.qplusCache;
+	};
+
+	const fetchQPlusForCase = async (caseId) => {
+		if (!caseId) return null;
+		const matches = new Map();
+		const knownIds = new Set();
+		try {
+			collectStoreQPlus(safeParseJson(localStorage.getItem("g_case_extension_data")), caseId, matches, knownIds);
+		} catch { }
+		try {
+			collectStoreQPlus(await extGetStore("STORAGE_GET", "GET_STORAGE", "g_case_extension_data"), caseId, matches, knownIds);
+		} catch { }
+		for (const a of $$(SEL.QPLUS_LINK)) {
+			if (a.closest('[contenteditable="true"], [card-type="case-note"], .editor')) continue;
+			const sid = /evaluation\/([0-9a-f-]{36})/i.exec(a.getAttribute("href") || "")?.[1];
+			if (!sid || !QPLUS_UUID_RE.test(sid)) continue;
+			knownIds.add(sid);
+			const wrap = a.closest("[data-case-id], .cg-case-item-wrapper, .cg-drawer-container, material-tab-panel");
+			const cid = CASE_ID_RE.exec(wrap?.getAttribute?.("data-case-id") || wrap?.textContent || "")?.[1] || "";
+			if (cid === caseId) upsertQPlus(matches, { sampleId: sid, caseId, timestamp: 0, url: `https://gauge.corp.google.com/evaluation/${sid}` });
+		}
+		const fromCache = (list) => list.filter((e) => e.caseId === caseId).forEach((e) => upsertQPlus(matches, e));
+		fromCache(state.qplusCache);
+		if (!matches.size && Date.now() - state.qplusCrawledAt > 20000) {
+			try {
+				fromCache(await crawlGaugeLive(knownIds));
+			} catch { }
+		}
+		return [...matches.values()].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0] || null;
+	};
+
 	// === 5. Note builder ===
 	const TD_STYLE =
 		"border:1pt solid #000;vertical-align:top;padding:5pt;overflow:hidden;word-break:break-word;overflow-wrap:anywhere;box-sizing:border-box;position:relative;";
@@ -822,7 +1048,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 		return `<tr${attr} style="height:21pt"><td width="${COL.label}" style="${TD_STYLE}width:${COL.label} !important;max-width:${COL.label} !important;">${delBtnHTML()}<span style="${FONT_STYLE}${bgCss}font-weight:700;">${lbl}</span>${descHTML}</td><td width="${COL.value}" style="${TD_STYLE}width:${COL.value} !important;max-width:${COL.value} !important;"><span style="${FONT_STYLE}${bgCss}">${val}</span></td></tr>`;
 	};
-	// Each entry: [label, description, value = "NA", background = ""]
 	const rowsHTML = (rows) => rows.map((r) => noteRow(...r)).join("");
 	const ulHTML = (items) => `<ul dir="auto" style="margin:0;padding-left:18px;">${items.map((i) => `<li>${i}</li>`).join("")}</ul>`;
 
@@ -875,7 +1100,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		"Additional Screenshots:",
 		`[Any extra screenshots of ${green("reports, errors, or discrepancies")} needed to support your troubleshooting.] ✨`,
 	];
-	// [label, description, kind]; kind "diag" only shows 5+ days after the appointment.
 	const EC_ROWS = [
 		[
 			"Google Ads EC Settings: (Only for ECW)",
@@ -924,7 +1148,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	const buildNoteTemplateHTML = (
 		templateKey,
-		{ verifiedTags = "", domTasks = scrapeDomTasks(), seIds = scrapeSpeakeasyIds(), screenshots = [] } = {},
+		{ verifiedTags = "", domTasks = scrapeDomTasks(), seIds = scrapeSpeakeasyIds(), screenshots = [], qplusEntry = null } = {},
 	) => {
 		const is5Days = isAppt5DaysBefore();
 		const cfg = resolveTemplate(templateKey, domTasks, is5Days);
@@ -937,11 +1161,17 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				: "NA";
 		const commentsHTML = comments.length ? ulHTML(comments.map((c) => highlightPlaceholders(c))) : "NA";
 
-		// Picked screenshots replace "NA" in Screenshots → Additional Screenshots.
+		const qplusHTML = qplusEntry
+			? `<a href="${esc(qplusEntry.url)}" target="_blank" style="color:#1155cc;">${esc(qplusEntry.url)}</a>`
+			: "";
 		const shotsHTML = screenshots.length
 			? ulHTML(screenshots.map((s) => `${s.note ? `${esc(s.note)}: ` : ""}<a href="${esc(s.url)}" target="_blank" style="color:#1155cc;">${esc(s.url)}</a>`))
 			: "";
-		const screenshotRows = SCREENSHOT_ROWS.map((r) => (shotsHTML && /^Additional Screenshots/.test(r[0]) ? [r[0], r[1], shotsHTML] : r));
+		const screenshotRows = SCREENSHOT_ROWS.map((r) => {
+			if (qplusHTML && r[0] === "Q+ entry:") return [r[0], r[1], qplusHTML];
+			if (shotsHTML && /^Additional Screenshots/.test(r[0])) return [r[0], r[1], shotsHTML];
+			return r;
+		});
 
 		const generalRows = [
 			[
@@ -1033,16 +1263,12 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		);
 	};
 
-	// Clicks the "+" FAB directly (retries if menu closes mid-way) and returns the newly added write-deck <card>.
-	const clickFabAction = async (actionSel, label, maxRetries = 2) => {
+	const clickFabAction = async (actionSel, maxRetries = 2) => {
 		for (let attempt = 1; attempt <= maxRetries; attempt++) {
 			let actionBtn = $$(actionSel).find(isFabVisible);
 			if (!actionBtn) {
 				const fab = $$(SEL.WRITE_CARD_FAB).find(isFabVisible);
-				if (!fab) {
-					console.warn(`CaseConnect [${label}]: write-card "+" button not found`);
-					return null;
-				}
+				if (!fab) return null;
 				fab.click();
 				actionBtn = await waitFor(
 					() => $$(actionSel).find(isFabVisible),
@@ -1058,9 +1284,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				).catch(() => null);
 				if (newCard) return newCard;
 			}
-			console.warn(
-				`CaseConnect [${label}]: menu closed or card not opened (attempt ${attempt}), retrying...`,
-			);
 			await sleep(400);
 		}
 		return null;
@@ -1069,7 +1292,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	const insertNote = async (templateHTML, replaceExisting, forceNew = false) => {
 		let caseNote = forceNew ? null : getVisibleCaseNote();
 		if (!caseNote) {
-			const newCard = await clickFabAction(SEL.CREATE_NOTE, "CASE NOTE");
+			const newCard = await clickFabAction(SEL.CREATE_NOTE);
 			caseNote = await waitFor(
 				() =>
 					(newCard && $(SEL.CASE_NOTE, newCard)) || getVisibleCaseNote(),
@@ -1085,7 +1308,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		return true;
 	};
 
-	// Re-adds or removes the "(Only for ECW)" rows when the task types change.
 	const syncEcRows = (tbl, taskText) => {
 		const tbody = tbl?.tBodies?.[0] || tbl;
 		if (!tbody) return;
@@ -1129,7 +1351,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		return null;
 	};
 
-	// Clicking an "NA" placeholder selects and deletes it, leaving the caret there.
 	const clearNaAtNode = (raw) => {
 		const note = raw?.closest(
 			`${SEL.CASE_NOTE}, ${SEL.NOTE_ROOT}, .cdtx__uioncall`,
@@ -1213,7 +1434,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		}
 		return changed;
 	};
-	// Before submit: remove ✕ buttons and row descriptions, unwrap highlights and set one font, so only clean content is saved.
 	const stripDelBtnsOnSubmit = (e) => {
 		const submitBtn = toElement(e.target)?.closest(SEL.SUBMIT);
 		if (!submitBtn) return;
@@ -1251,8 +1471,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	const MODAL_TITLE = "font-size:18px;font-weight:700;color:#1D1D1F;margin-bottom:4px;padding:0 32px;";
 	const MODAL_SUB = "font-size:14px;color:#86868B;margin-bottom:18px;";
 
-	// Shared popup shell. close(val) removes it and resolves the caller's promise.
-	// ✕ resolves null, which every caller treats as "nothing chosen" (the note keeps NA).
 	const openModal = (resolve, width = "320px") => {
 		state.closeModal?.();
 		$("#qm-modal-overlay")?.remove();
@@ -1281,7 +1499,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			style: "position:absolute;top:10px;right:10px;z-index:2;width:28px;height:28px;border:none;border-radius:8px;background:#F1F3F5;color:#495057;font-size:14px;font-weight:700;line-height:1;cursor:pointer;",
 			onClick: closeRef,
 		});
-		// The body scrolls; the box (and the ✕) stays put.
 		const body = el("div", { parent: box, style: "flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;" });
 		state.closeModal = closeRef;
 		return { modal: body, close };
@@ -1316,7 +1533,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			renderRoot();
 		});
 
-	// Flow step 2. Returns false straight away if there are no cards.
 	const askAddScreenshots = (count) =>
 		new Promise((resolve) => {
 			if (!count) return resolve(false);
@@ -1328,7 +1544,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			modalBtn(actions, "No, skip", NEUTRAL_BTN, () => close(false));
 		});
 
-	// Flow step 7. Resolves with the picked shots in gallery order ([] if skipped). The title typed on a card goes into s.note → "title: link" in the note.
 	const pickScreenshots = (shots) =>
 		new Promise((resolve) => {
 			const { modal, close } = openModal((v) => resolve(v || []), "min(1600px, 96vw)");
@@ -1348,7 +1563,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					parent: grid,
 					title: s.title,
 					style: "position:relative;border:2px solid #E9ECEF;border-radius:10px;padding:8px;cursor:pointer;user-select:none;",
-					onClick: () => setPicked(!picked.has(s)), // setPicked is defined below; it only runs on click
+					onClick: () => setPicked(!picked.has(s)),
 				});
 				const tick = el("div", {
 					text: "✓",
@@ -1369,7 +1584,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					parent: card,
 					style: "width:100%;box-sizing:border-box;margin-top:6px;padding:6px 8px;border:1px solid #CED4DA;border-radius:6px;font-size:13px;cursor:text;user-select:text;outline:none;",
 					onClick: (e) => {
-						e.stopPropagation(); // clicking the box must not unselect the card
+						e.stopPropagation();
 						if (!picked.has(s)) setPicked(true);
 					},
 					onkeydown: (e) => e.stopPropagation(), // keep page keyboard shortcuts from firing while typing
@@ -1391,7 +1606,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			}
 		});
 
-	// Writes task types into the case's own "tasks" field (opens edit mode if needed).
 	const syncCaseTasks = (text) => {
 		if (!visibleOr(SEL.SAVE)) visibleOr(SEL.EDIT)?.click();
 		const setVal = () => {
@@ -1417,7 +1631,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		if (!n || n.closest("#qm-task-pop")) return null;
 		const direct = n.closest(SEL.TASK_PICK);
 		if (direct) return direct;
-		// Fallback when the highlight span is gone: value cell of the "Task types:" row.
 		const td = n.closest("td");
 		const tr = td?.parentElement;
 		return tr && td === tr.cells?.[1] && isTaskTypesRow(tr)
@@ -1464,7 +1677,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			title: "Close",
 			parent: pop,
 			style: "position:absolute;top:8px;right:8px;width:24px;height:24px;border:none;border-radius:6px;background:#F1F3F5;color:#ff424b;font-size:12px;font-weight:700;line-height:1;cursor:pointer;",
-			onClick: () => state.closeTaskPop?.(), // keeps ticks already applied; same as clicking outside
+			onClick: () => state.closeTaskPop?.(),
 		});
 		const list = el("div", {
 			parent: pop,
@@ -1484,7 +1697,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				paint(l, on);
 			}
 		};
-		// "NA" is exclusive: picking it clears everything else, picking anything else clears it.
 		const toggle = (t, checked) => {
 			if (t === "NA") {
 				current.clear();
@@ -1497,7 +1709,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		};
 		const apply = () => {
 			const text = current.has("NA") ? "NA" : [...current].join(", ");
-			// The editor may re-render and detach our span: find it again by its row label.
 			if (!target.isConnected)
 				target =
 					findTaskPickTarget(
@@ -1692,7 +1903,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	const createSubStatusEmail = async (templateKey, ctx) => {
 		const tpl = EMAIL_TEMPLATES[templateKey];
 		if (!tpl) return false;
-		const newCard = await clickFabAction(SEL.CREATE_EMAIL, "EMAIL");
+		const newCard = await clickFabAction(SEL.CREATE_EMAIL);
 		const scope = newCard || document;
 		await waitFor(
 			() =>
@@ -1706,12 +1917,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		const editor = targetBody
 			? null
 			: getVisibleEmailEditor(scope) || getVisibleEmailEditor();
-		if (!targetBody && !editor) {
-			console.warn(
-				"CaseConnect: email composer / #email-body-content not found",
-			);
-			return false;
-		}
+		if (!targetBody && !editor) return false;
 		const innerHTML = buildEmailInnerHTML(tpl, {
 			...ctx,
 			signatureHTML: buildSignatureHTML(),
@@ -1757,7 +1963,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			for (let i = 0; i < diff && dayEl; i++)
 				dayEl = dayEl.nextElementSibling;
 			if (!dayEl) {
-				// Target date overflowed the visible month grid: advance to next month and locate it.
 				const picker =
 					todayEl.closest(".datepicker, .datepicker-picker, .datepicker-main") ||
 					todayEl.closest(".datepicker-grid")?.parentElement?.parentElement ||
@@ -1792,11 +1997,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				}
 			}
 			if (dayEl) await clickWait(dayEl, 200);
-			else
-				console.warn(
-					"CaseConnect: target follow-up date not found in datepicker:",
-					isoDate(targetDate),
-				);
 		} else {
 			await clickWait(
 				await waitFor(() => visibleOr('[data-thischoice="Finish"]')),
@@ -1809,7 +2009,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		);
 	};
 
-	// Opens Case log with every filter checked and all messages expanded.
 	const openFullCaseLog = async () => {
 		await clickWait(visibleOr('[aria-label="Case log"]'), 200);
 		await clickWait(visibleOr('[aria-haspopup="dialog"]'), 200);
@@ -1835,14 +2034,13 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	const executeFollowUp = async (flupBtn) => {
 		if (flupBtn.dataset.busy) return;
-		flupBtn.dataset.busy = "1"; // PANEL_CSS dims it and blocks clicks
+		flupBtn.dataset.busy = "1";
 		clearTimeout(state.removeTimer);
 		state.removeTimer = null;
 		try {
-			// Un-crawled case: the date fields don't exist until .isnew is clicked and the crawl finishes.
 			if (!visibleOr(SEL.APPT)) {
 				visibleOr(SEL.IS_NEW)?.click();
-				await waitFor(() => visibleOr(SEL.APPT), 8000); // throws, which stops the flow, if the crawl never finishes
+				await waitFor(() => visibleOr(SEL.APPT), 8000);
 			}
 			if (!visibleOr("._connectcase_info--outer"))
 				visibleOr(SEL.RECRAWL)?.click();
@@ -1851,6 +2049,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			await clickWait(visibleOr('[aria-label="Overview"]'), 300);
 			const overviewTasks = scrapeDomTasks();
 			const caseId = scrapeCaseId();
+			const qplusPromise = fetchQPlusForCase(caseId).catch(() => null);
 			const advertiserName = scrapeAdvertiserName();
 			const companyName = scrapeCompanyName();
 			const websiteUrl = scrapeWebsiteUrl();
@@ -1865,27 +2064,26 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				await clickWait(
 					await waitFor(() => visibleOr(SEL.TODAY)),
 					200,
-				); // default appointment = today
+				);
 			}
 
 			const templateKey = await promptCaseType(daysOffset);
 			await setFollowUpDate(templateKey === "WAITING_INPUT" ? 3 : daysOffset);
 			await openFullCaseLog();
 
-			// Step 4: read Case log data (SE IDs, verified tags)
 			const seIds = scrapeSpeakeasyIds();
 			const verifiedTags = scrapeVerifiedTags();
-			// Steps 5–7: open snipit tab, read cards, pick
 			const snipTab = visibleOr(SEL.REFRESH_SNIPS);
-			if (snipTab) await clickWait(snipTab, 2000); // open the snipit tab so the gallery loads the latest cards
+			if (snipTab) await clickWait(snipTab, 2000);
 			const shots = scrapeScreenshots();
 			const screenshots = (await askAddScreenshots(shots.length)) ? await pickScreenshots(shots) : [];
-			// Step 8: build and insert the note
+			const qplusEntry = await Promise.race([qplusPromise, sleep(2500).then(() => null)]);
 			const html = buildNoteTemplateHTML(templateKey, {
 				verifiedTags,
 				domTasks: overviewTasks || scrapeDomTasks(),
 				seIds,
 				screenshots,
+				qplusEntry,
 			});
 			await insertNote(html, true, true);
 			const finalDomTasks = overviewTasks || scrapeDomTasks();
@@ -1903,9 +2101,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 						daysOffset,
 						tagName: emailTagName,
 					});
-				} catch (emailErr) {
-					console.warn("CaseConnect: auto-create email failed", emailErr);
-				}
+				} catch { }
 			}
 		} catch (err) {
 			console.error("Follow up script failed", err);
@@ -1951,7 +2147,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			className: "qm-btn",
 			style: "background-color:#99E9F2;color:#0C5460;padding-right:44px;user-select:none;cursor:pointer;",
 			parent: flupWrap,
-			onClick: () => executeFollowUp(flupBtn), // the input stops its own clicks from bubbling
+			onClick: () => executeFollowUp(flupBtn),
 		});
 		const flupDd = el("div", { id: "qm-flup-dd", parent: flupWrap });
 		const showFlupDd = (on) => {
@@ -1960,7 +2156,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					o.toggleAttribute("data-active", o.textContent === flupIn.value);
 			flupDd.style.display = on ? "flex" : "none";
 		};
-		// Single-digit business-day offset; typing a digit replaces the value.
 		const flupIn = el("input", {
 			id: "qm-flup-in",
 			type: "text",
@@ -2067,10 +2262,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			.catch(() => { });
 
 		const syncOwnerUI = () => {
-			const ldap = $(SEL.PROFILE_PHOTO)
-				?.src?.match(/photos\/([^/?]+)/)?.[1]
-				?.toLowerCase();
-			const isOwner = ldap === OWNER_LDAP;
+			const isOwner = getLdap() === OWNER_LDAP;
 			for (const b of [autoBtn, flupItemBtn, signBtn])
 				b.style.display = isOwner ? "" : "none";
 			setAuto(isOwner);
