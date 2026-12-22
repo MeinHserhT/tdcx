@@ -1006,16 +1006,31 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		Boolean(tr.dataset.secHead || tr.cells?.[0]?.colSpan > 1);
 	const isTaskTypesRow = (tr) => /^[✕\s]*Task types:/i.test(cellText(tr, 0));
 
-	const dispatchPointerChain = (startNode, stopNode, events) => {
-		for (let n = startNode; n && n !== stopNode; n = n.parentElement)
+	const dispatchPointerChain = (startNode, events) => {
+		for (let n = startNode; n && n !== document.body; n = n.parentElement)
 			for (const [type, bubbles] of events) {
 				const Evt =
 					type.startsWith("pointer") && typeof PointerEvent === "function"
 						? PointerEvent
 						: MouseEvent;
-				n.dispatchEvent(new Evt(type, { bubbles, cancelable: true, view: window }));
+				n.dispatchEvent(
+					new Evt(type, { bubbles, cancelable: true, view: window }),
+				);
 			}
 	};
+
+	const HOVER_ENTER_EVENTS = [
+		["pointerenter", true],
+		["pointerover", true],
+		["mouseenter", true],
+		["mouseover", true],
+	];
+	const HOVER_LEAVE_EVENTS = [
+		["pointerout", true],
+		["mouseout", true],
+		["pointerleave", true],
+		["mouseleave", true],
+	];
 
 	const getWriteCardFab = () =>
 		visibleOr(SEL.WRITE_CARD_FAB) ||
@@ -1028,37 +1043,25 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		return owns ? document.getElementById(owns) : null;
 	};
 
-	const openWriteCardMenu = async (fab) => {
+	const openWriteCardMenu = async (fab, isReady) => {
 		if (!fab) return false;
+		if (isReady()) return true;
 		const startNode = $("material-icon i", fab) || fab;
-		const stopNode = fab.closest("write-deck")?.parentElement || document.body;
-		// Reset any stuck hover state from a previous action (e.g., Case Note right before Email).
+		// Stage 1: proven hover loop up to document.body (same as original working insertNote).
+		dispatchPointerChain(startNode, HOVER_ENTER_EVENTS);
+		if (await waitFor(isReady, 800).catch(() => null)) return true;
+		// Stage 2: reset sticky hover state (e.g., right after creating Case Note) and re-hover.
+		dispatchPointerChain(startNode, HOVER_LEAVE_EVENTS);
+		await sleep(100);
+		dispatchPointerChain(startNode, HOVER_ENTER_EVENTS);
+		if (await waitFor(isReady, 800).catch(() => null)) return true;
+		// Stage 3: fallback click trigger only if hover failed to reveal the target button.
 		if (fab.getAttribute("aria-expanded") !== "true") {
-			dispatchPointerChain(startNode, stopNode, [
-				["pointerout", true],
-				["mouseout", true],
-				["pointerleave", false],
-				["mouseleave", false],
-			]);
-			await sleep(80);
-		}
-		dispatchPointerChain(startNode, stopNode, [
-			["pointerover", true],
-			["mouseover", true],
-			["pointerenter", false],
-			["mouseenter", false],
-		]);
-		const expanded = await waitFor(
-			() => fab.getAttribute("aria-expanded") === "true" || getWriteCardPane(fab)?.querySelector("material-fab"),
-			500,
-		).catch(() => null);
-		// Fallback: ACX material-fab-speed-dial trigger is a role="button" that also opens on click.
-		if (!expanded && fab.getAttribute("aria-expanded") !== "true") {
 			fab.focus?.();
 			($("material-icon i", fab) || fab).click();
-			await sleep(200);
+			if (await waitFor(isReady, 800).catch(() => null)) return true;
 		}
-		return true;
+		return false;
 	};
 
 	const clickWriteCardAction = async (
@@ -1069,7 +1072,9 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		const findIn = (root, visibleOnly) => {
 			const pick = (sel) => {
 				const list = $$(sel, root);
-				return visibleOnly ? list.find(isVisible) : list.find(isVisible) || list[0];
+				return visibleOnly
+					? list.find(isVisible)
+					: list.find(isVisible) || list[0];
 			};
 			let hit = pick(actionSel) || (fallbackSel ? pick(fallbackSel) : null);
 			if (!hit && iconRe && root !== document) {
@@ -1090,31 +1095,29 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 		let btn = findVisible();
 		if (!btn && fab) {
-			await openWriteCardMenu(fab);
-			btn = await waitFor(findVisible, 1500).catch(() => null);
+			await openWriteCardMenu(fab, findVisible);
+			btn = findVisible() || (await waitFor(findVisible, 700).catch(() => null));
 		}
 		if (!btn) {
 			const pane = getWriteCardPane(fab);
 			btn = (pane && findIn(pane, false)) || findIn(document, false);
 		}
 		if (!btn) {
-			console.warn("CaseConnect: write-card action not found:", actionSel);
+			console.warn("CaseConnect: write-card action not found:", actionSel, {
+				hasFab: Boolean(fab),
+				expanded: fab?.getAttribute("aria-expanded"),
+				owns: fab?.getAttribute("aria-owns"),
+				fabs: $$("material-fab").map((f) => f.getAttribute("aria-label")),
+			});
 			return false;
 		}
-		// Click the inner icon when present (matches how ACX material-fab speed-dial items bubble clicks),
-		// falling back to the button itself.
-		const clickTarget = $("material-icon i", btn) || btn;
+		const clickTarget =
+			$("material-fab material-icon i, material-icon i, material-fab, button", btn) ||
+			btn;
 		await clickWait(clickTarget, 350);
-		// Cleanly clear hover state on the FAB so the next write-card action (e.g. Email after Note) can re-open it.
 		if (fab) {
 			const startNode = $("material-icon i", fab) || fab;
-			const stopNode = fab.closest("write-deck")?.parentElement || document.body;
-			dispatchPointerChain(startNode, stopNode, [
-				["pointerout", true],
-				["mouseout", true],
-				["pointerleave", false],
-				["mouseleave", false],
-			]);
+			dispatchPointerChain(startNode, HOVER_LEAVE_EVENTS);
 		}
 		return true;
 	};
@@ -1724,26 +1727,36 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		return `<div id="email-body-content-top" style="width:100%"><div id="email-body-content-top-content" dir="auto">${headerHTML}${contentHTML}${signatureHTML}<p dir="auto"></p>${footerHTML}${afterFooterHTML}</div></div>`;
 	};
 
+	const isReadOnlyLogNode = (n) =>
+		Boolean(n?.closest?.("read-deck, .message-body-panel, .message-body"));
+	const getVisibleEmailBody = () =>
+		$$(SEL.EMAIL_BODY).find(
+			(n) =>
+				isVisible(n) &&
+				!isReadOnlyLogNode(n) &&
+				(n.isContentEditable || Boolean(n.closest('[contenteditable="true"]'))),
+		) || null;
+	const getVisibleEmailEditor = () =>
+		$$(SEL.EMAIL_EDITOR).find(
+			(n) => isVisible(n) && !isReadOnlyLogNode(n) && n.isContentEditable,
+		) || null;
+
 	const createSubStatusEmail = async (templateKey, ctx) => {
 		const tpl = EMAIL_TEMPLATES[templateKey];
 		if (!tpl) return false;
-		let targetBody = $$(SEL.EMAIL_BODY).find(isVisible) || null;
+		let targetBody = getVisibleEmailBody();
 		if (!targetBody) {
 			await clickWriteCardAction(SEL.CREATE_EMAIL, {
 				fallbackSel: '[aria-label*="new email" i], [aria-label*="email" i] material-fab',
 				iconRe: /^(email|mail|mail_outline|drafts)$|new\s*email/i,
 			});
 			await waitFor(
-				() =>
-					$$(SEL.EMAIL_BODY).find(isVisible) ||
-					$$(SEL.EMAIL_EDITOR).find(isVisible),
+				() => getVisibleEmailBody() || getVisibleEmailEditor(),
 				5000,
 			).catch(() => null);
-			targetBody = $$(SEL.EMAIL_BODY).find(isVisible) || null;
+			targetBody = getVisibleEmailBody();
 		}
-		const editor = targetBody
-			? null
-			: $$(SEL.EMAIL_EDITOR).find(isVisible) || null;
+		const editor = targetBody ? null : getVisibleEmailEditor();
 		if (!targetBody && !editor) {
 			console.warn(
 				"CaseConnect: email composer / #email-body-content not found",
@@ -1772,7 +1785,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				targetBody.outerHTML = toSafeHTML(fullHTML);
 				const nextBody = parent
 					? $(SEL.EMAIL_BODY, parent)
-					: $$(SEL.EMAIL_BODY).find(isVisible);
+					: getVisibleEmailBody();
 				fire(editorRoot || nextBody, "beforeinput", "input", "change");
 			}
 			return true;
