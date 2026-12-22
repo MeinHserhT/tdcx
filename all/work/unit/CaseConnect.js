@@ -38,18 +38,29 @@
 		clickerInterval: null,
 		removeTimer: null,
 		closeTaskPop: null,
+		closeModal: null,
 		lastStrippedAt: 0,
 	};
 
 	// === 2. Utils ===
 	const toSafeHTML = (html) => {
-		if (!G.tt) {
-			const pass = { createHTML: (s) => s };
-			for (const name of ["omnitool", "default"])
-				try {
-					G.tt ||= window.trustedTypes?.createPolicy?.(name, pass);
-				} catch { }
-			G.tt ||= window.trustedTypes?.defaultPolicy || pass;
+		if (!G.tt?.createHTML) {
+			const pass = { createHTML: (s) => s, createScriptURL: (s) => s };
+			let policy = null;
+			if (window.trustedTypes?.createPolicy) {
+				for (const name of ["omnitool", `omnitool-${Date.now()}`, "default"]) {
+					try {
+						policy = window.trustedTypes.createPolicy(name, pass);
+						break;
+					} catch { }
+				}
+			}
+			const def = window.trustedTypes?.defaultPolicy;
+			G.tt = policy || {
+				createHTML: (s) => (def?.createHTML ? def.createHTML(s) : s),
+				createScriptURL: (s) =>
+					def?.createScriptURL ? def.createScriptURL(s) : s,
+			};
 		}
 		return G.tt.createHTML(html);
 	};
@@ -451,7 +462,8 @@
 #qm-panel { position: fixed; bottom: 20px; left: 20px; display: flex; gap: 8px; align-items: center; z-index: 99999; font-size: 14px; }
 .qm-btn { z-index: 10; color: #1D1D1F; padding: 10px 16px; border-radius: 12px; cursor: pointer; font-weight: 600; font-size: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); backdrop-filter: blur(6px); transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255, 255, 255, 0.6); user-select: none; }
 .qm-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(0,0,0,0.08); filter: brightness(0.97); }
-.qm-btn:active { transform: scale(0.96); }\n.qm-btn[data-busy] { opacity: 0.6; pointer-events: none; }
+.qm-btn:active { transform: scale(0.96); }
+.qm-btn[data-busy] { opacity: 0.6; pointer-events: none; }
 #qm-flup-in { position: absolute; top: 50%; transform: translateY(-50%); right: 6px; width: 28px; height: 24px; padding: 0; border: none; border-radius: 6px; background: rgba(255, 255, 255, 0.95); color: #1D1D1F; font-weight: 700; font-size: 14px; text-align: center; box-shadow: inset 0 1px 2px rgba(0,0,0,0.06); transition: all 0.2s ease; z-index: 20; cursor: text; user-select: text; }
 #qm-flup-in:focus { outline: none; box-shadow: inset 0 1px 2px rgba(0,0,0,0.06), 0 0 0 2px #74B9FF; }
 #qm-flup-dd { position: absolute; bottom: calc(100% + 6px); right: 0; display: none; flex-direction: column; gap: 2px; min-width: 44px; padding: 4px; background: #FFF; border: 1px solid rgba(0,0,0,0.08); border-radius: 10px; box-shadow: 0 8px 20px rgba(0,0,0,0.14); z-index: 30; }
@@ -509,15 +521,21 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		);
 	};
 
+	const visibleOrAll = (sel) => {
+		const all = $$(sel);
+		const vis = all.filter(isVisible);
+		return vis.length ? vis : all;
+	};
+
 	const currentFollowUp = () => {
-		const val = $(SEL.FOLLOW_UP)?.dataset?.valchoice;
+		const val = visibleOr(SEL.FOLLOW_UP)?.dataset?.valchoice;
 		if (!val || val === "Finish") return "NA";
 		const d = parseDate(val);
 		return d ? isoDate(d) : val;
 	};
 
 	const isAppt5DaysBefore = () => {
-		const apptEl = $(SEL.APPT);
+		const apptEl = visibleOr(SEL.APPT);
 		const apptDate = parseDate(
 			apptEl?.dataset?.valchoice || apptEl?.innerText,
 		);
@@ -528,23 +546,30 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		);
 	};
 
-	const scrapeSpeakeasyIds = () =>
-		uniq(
-			[
-				...document.body.textContent.matchAll(
-					/Speakeasy session ID:\s*(P\d+)/gi,
-				),
-			].map((m) => m[1]),
-		).join(", ") || "NA";
+	const SPEAKEASY_RE = /Speakeasy session ID:\s*(P\d+)/gi;
+	const scrapeSpeakeasyIds = () => {
+		const extract = (s) =>
+			uniq([...String(s || "").matchAll(SPEAKEASY_RE)].map((m) => m[1]));
+		const msgNodes = $$(
+			".speakeasy-agent-activity, .message-body-panel, .message-body",
+		).filter(isVisible);
+		const fromMsgs = msgNodes.length
+			? extract(msgNodes.map((n) => n.textContent).join("\n"))
+			: [];
+		const ids = fromMsgs.length
+			? fromMsgs
+			: extract(document.body.innerText ?? document.body.textContent);
+		return ids.join(", ") || "NA";
+	};
 
 	const scrapeCid = () =>
-		$(".above-section div:nth-child(5) .capitalized")
+		visibleOr(".above-section div:nth-child(5) .capitalized")
 			?.innerText?.trim()
 			?.replace(/\D/g, "")
 			?.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3") || "NA";
 
 	const scrapeDomTasks = () => {
-		const els = $$(".form-label")
+		const els = visibleOrAll(".form-label")
 			.filter((l) =>
 				/^(Appointment tasks|Case Summary)$/i.test(
 					l.textContent.trim(),
@@ -558,7 +583,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					)
 					: [],
 			);
-		const taskEl = $(SEL.TASKS);
+		const taskEl = visibleOr(SEL.TASKS);
 		const raw = els.length
 			? els.map((e) => e.textContent).join(",")
 			: taskEl?.value || taskEl?.textContent || "";
@@ -572,20 +597,18 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	const VERIFIED_PHRASE =
 		"successfully verified for the below listed conversion actions";
+	const VERIFIED_RE = new RegExp(VERIFIED_PHRASE, "i");
+	const VERIFIED_PREFIX_RE = new RegExp(
+		`^[\\s\\S]*?${VERIFIED_PHRASE}[^:\\n]*:\\s*`,
+		"i",
+	);
 	const scrapeVerifiedTags = () =>
 		uniq(
-			$$(".message-body.note").flatMap((n) => {
-				if (!new RegExp(VERIFIED_PHRASE, "i").test(n.textContent))
-					return [];
+			visibleOrAll(".message-body.note").flatMap((n) => {
+				if (!VERIFIED_RE.test(n.textContent)) return [];
 				const clone = n.cloneNode(true);
 				$$("br, p, div, li, tr", clone).forEach((b) => b.before("\n")); // keep line breaks in textContent
-				const body = clone.textContent.replace(
-					new RegExp(
-						`^[\\s\\S]*?${VERIFIED_PHRASE}[^:\\n]*:\\s*`,
-						"i",
-					),
-					"",
-				);
+				const body = clone.textContent.replace(VERIFIED_PREFIX_RE, "");
 				// Lines look like: "- <action name>, <id of 10+ chars>, ..."
 				return [
 					...body.matchAll(
@@ -598,7 +621,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	// One entry per unique .cs-img-card. Uses title attributes because the time's textContent also contains the "schedule" icon text.
 	const scrapeScreenshots = () =>
-		[...new Map($$(SEL.SHOT_CARD).map((c) => [c.dataset.id, c])).values()].map((card) => {
+		[...new Map(visibleOrAll(SEL.SHOT_CARD).map((c) => [c.dataset.id, c])).values()].map((card) => {
 			const img = $("img", card);
 			return {
 				id: card.dataset.id,
@@ -968,9 +991,21 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	};
 
 	// Written inline so the saved note keeps it (the panel CSS only applies while editing).
+	const SKIP_FONT_TAGS = new Set([
+		"IMG",
+		"BR",
+		"HR",
+		"COL",
+		"COLGROUP",
+		"SCRIPT",
+		"STYLE",
+		"SVG",
+		"PATH",
+	]);
 	const unifyFont = (root) => {
 		let changed = false;
 		for (const n of [root, ...$$("*", root)]) {
+			if (SKIP_FONT_TAGS.has(n.tagName)) continue;
 			if (n.style.fontSize === NOTE_FONT.size && /google sans/i.test(n.style.fontFamily)) continue;
 			n.style.fontSize = NOTE_FONT.size;
 			n.style.fontFamily = NOTE_FONT.family;
@@ -983,7 +1018,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		const submitBtn = toElement(e.target)?.closest(SEL.SUBMIT);
 		if (!submitBtn) return;
 		let removed = false;
-		for (const note of $$(SEL.CASE_NOTE)) {
+		for (const note of visibleOrAll(SEL.CASE_NOTE)) {
 			const btns = $$(`${SEL.DEL_BTN}, ${SEL.DESC}`, note);
 			btns.forEach((b) => b.remove());
 			const hls = $$(HIGHLIGHT_SEL, note);
@@ -1019,6 +1054,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	// Shared popup shell. close(val) removes it and resolves the caller's promise.
 	// ✕ resolves null, which every caller treats as "nothing chosen" (the note keeps NA).
 	const openModal = (resolve, width = "320px") => {
+		state.closeModal?.();
 		$("#qm-modal-overlay")?.remove();
 		const overlay = el("div", {
 			id: "qm-modal-overlay",
@@ -1029,7 +1065,12 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			parent: overlay,
 			style: `position:relative;display:flex;flex-direction:column;background:#FFF;border-radius:16px;padding:22px;width:${width};max-height:92vh;pointer-events:auto;box-shadow:0 16px 36px rgba(0,0,0,0.12);text-align:center;border:1px solid rgba(0,0,0,0.05);box-sizing:border-box;`,
 		});
+		let closed = false;
+		const closeRef = () => close(null);
 		const close = (val) => {
+			if (closed) return;
+			closed = true;
+			if (state.closeModal === closeRef) state.closeModal = null;
 			overlay.remove();
 			resolve(val);
 		};
@@ -1038,11 +1079,11 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			title: "Close",
 			parent: box,
 			style: "position:absolute;top:10px;right:10px;z-index:2;width:28px;height:28px;border:none;border-radius:8px;background:#F1F3F5;color:#495057;font-size:14px;font-weight:700;line-height:1;cursor:pointer;",
-			onClick: () => close(null),
+			onClick: closeRef,
 		});
 		// The body scrolls; the box (and the ✕) stays put.
 		const body = el("div", { parent: box, style: "flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;" });
-		cleanups.push(() => close(null));
+		state.closeModal = closeRef;
 		return { modal: body, close };
 	};
 	const modalActions = (parent, extra = "") => el("div", { parent, style: `display:flex;flex-direction:column;gap:8px;${extra}` });
@@ -1152,9 +1193,9 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	// Writes task types into the case's own "tasks" field (opens edit mode if needed).
 	const syncCaseTasks = (text) => {
-		if (!$(SEL.SAVE)) $(SEL.EDIT)?.click();
+		if (!visibleOr(SEL.SAVE)) visibleOr(SEL.EDIT)?.click();
 		const setVal = () => {
-			const taskEl = $(SEL.TASKS);
+			const taskEl = visibleOr(SEL.TASKS);
 			if (!taskEl) return;
 			const inp = taskEl.matches("input, textarea")
 				? taskEl
@@ -1300,7 +1341,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		state.closeTaskPop = () => {
 			if (taskUpdated) {
 				syncCaseTasks(target.textContent);
-				setTimeout(() => $(SEL.SAVE)?.click(), 100);
+				setTimeout(() => visibleOr(SEL.SAVE)?.click(), 100);
 			}
 			pop.remove();
 			document.removeEventListener("mousedown", onOutside, true);
@@ -1335,11 +1376,15 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			return alert(
 				"Please click inside the email body to place your cursor first.",
 			);
-		if (!toElement(sel.getRangeAt(0).startContainer)?.isContentEditable)
+		const startEl = toElement(sel.getRangeAt(0).startContainer);
+		if (!startEl?.isContentEditable)
 			return alert(
 				"Please place your cursor inside the text area where you want the signature.",
 			);
-		$$(".qm-sig").forEach((n) => n.remove());
+		let editorRoot = startEl;
+		while (editorRoot.parentElement?.isContentEditable)
+			editorRoot = editorRoot.parentElement;
+		$$(".qm-sig", editorRoot).forEach((n) => n.remove());
 		let sigName = localStorage.getItem(SIG_KEY);
 		if (!sigName)
 			localStorage.setItem(
@@ -1352,25 +1397,73 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	// === 8. Follow-up workflow ===
 	const setFollowUpDate = async (daysOffset) => {
-		await clickWait($(SEL.FOLLOW_UP), 150);
+		await clickWait(visibleOr(SEL.FOLLOW_UP), 150);
 		if (daysOffset > 0) {
 			const start = new Date();
-			const diff = dayDiff(start, addBusinessDays(start, daysOffset));
-			let dayEl = await waitFor(SEL.TODAY);
+			const targetDate = addBusinessDays(start, daysOffset);
+			const diff = dayDiff(startOfDay(start), startOfDay(targetDate));
+			const todayEl = await waitFor(() => visibleOr(SEL.TODAY));
+			let dayEl = todayEl;
 			for (let i = 0; i < diff && dayEl; i++)
 				dayEl = dayEl.nextElementSibling;
+			if (!dayEl) {
+				// Target date overflowed the visible month grid: advance to next month and locate it.
+				const picker =
+					todayEl.closest(".datepicker, .datepicker-picker, .datepicker-main") ||
+					todayEl.closest(".datepicker-grid")?.parentElement?.parentElement ||
+					document;
+				const nextBtn = $(
+					'.next-btn, .next-button, [aria-label*="next" i], button.next',
+					picker,
+				);
+				if (nextBtn) {
+					await clickWait(nextBtn, 150);
+					const localMs = String(startOfDay(targetDate));
+					const utcMs = String(
+						Date.UTC(
+							targetDate.getFullYear(),
+							targetDate.getMonth(),
+							targetDate.getDate(),
+						),
+					);
+					const dayNum = String(targetDate.getDate());
+					const grid = $(".datepicker-grid", picker) || $(".datepicker-grid");
+					dayEl =
+						$(`[data-date="${localMs}"], [data-date="${utcMs}"]`, grid || picker) ||
+						(grid &&
+							[...grid.children].find(
+								(c) =>
+									c.textContent.trim() === dayNum &&
+									!c.classList.contains("prev") &&
+									!c.classList.contains("next") &&
+									!c.classList.contains("disabled"),
+							)) ||
+						null;
+				}
+			}
 			if (dayEl) await clickWait(dayEl, 200);
+			else
+				console.warn(
+					"CaseConnect: target follow-up date not found in datepicker:",
+					isoDate(targetDate),
+				);
 		} else {
-			await clickWait(await waitFor('[data-thischoice="Finish"]'), 200);
+			await clickWait(
+				await waitFor(() => visibleOr('[data-thischoice="Finish"]')),
+				200,
+			);
 		}
-		await clickWait(await waitFor("[data-type=follow_up_time]"), 200);
+		await clickWait(
+			await waitFor(() => visibleOr("[data-type=follow_up_time]")),
+			200,
+		);
 	};
 
 	// Opens Case log with every filter checked and all messages expanded.
 	const openFullCaseLog = async () => {
-		await clickWait($('[aria-label="Case log"]'), 200);
-		await clickWait($('[aria-haspopup="dialog"]'), 200);
-		const checkAll = $('[debug-id="check-all-box"]');
+		await clickWait(visibleOr('[aria-label="Case log"]'), 200);
+		await clickWait(visibleOr('[aria-haspopup="dialog"]'), 200);
+		const checkAll = visibleOr('[debug-id="check-all-box"]');
 		for (
 			let i = 0;
 			i < 2 &&
@@ -1379,8 +1472,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			i++
 		)
 			await clickWait(checkAll, 150);
-		await clickWait($('[debug-id="apply-filter"]'), 300);
-		const expandBtn = $(
+		await clickWait(visibleOr('[debug-id="apply-filter"]'), 300);
+		const expandBtn = visibleOr(
 			'[aria-label="Expand all messages"]:not([aria-expanded="true"])',
 		);
 		if (expandBtn) await clickWait(expandBtn, 300);
@@ -1393,26 +1486,32 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	const executeFollowUp = async (flupBtn) => {
 		if (flupBtn.dataset.busy) return;
 		flupBtn.dataset.busy = "1"; // PANEL_CSS dims it and blocks clicks
+		clearTimeout(state.removeTimer);
+		state.removeTimer = null;
 		try {
 			// Un-crawled case: the date fields don't exist until .isnew is clicked and the crawl finishes.
-			if (!$(SEL.APPT)) {
-				$(SEL.IS_NEW)?.click();
-				await waitFor(SEL.APPT, 8000); // throws, which stops the flow, if the crawl never finishes
+			if (!visibleOr(SEL.APPT)) {
+				visibleOr(SEL.IS_NEW)?.click();
+				await waitFor(() => visibleOr(SEL.APPT), 8000); // throws, which stops the flow, if the crawl never finishes
 			}
-			if (!$("._connectcase_info--outer")) $(SEL.RECRAWL)?.click();
+			if (!visibleOr("._connectcase_info--outer"))
+				visibleOr(SEL.RECRAWL)?.click();
 			await sleep(250);
 
-			await clickWait($('[aria-label="Overview"]'), 300);
+			await clickWait(visibleOr('[aria-label="Overview"]'), 300);
 			const overviewTasks = scrapeDomTasks();
 			const daysOffset = parseInt($("#qm-flup-in")?.value, 10) || 0;
 
-			const apptEl = $(SEL.APPT);
+			const apptEl = visibleOr(SEL.APPT);
 			if (
 				apptEl &&
 				!/^\d{2}\/\d{2}\/\d{4}$/.test(apptEl.dataset.valchoice)
 			) {
 				await clickWait(apptEl, 150);
-				await clickWait(await waitFor(SEL.TODAY), 200); // default appointment = today
+				await clickWait(
+					await waitFor(() => visibleOr(SEL.TODAY)),
+					200,
+				); // default appointment = today
 			}
 
 			const templateKey = await promptCaseType(daysOffset);
@@ -1423,7 +1522,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			const seIds = scrapeSpeakeasyIds();
 			const verifiedTags = scrapeVerifiedTags();
 			// Steps 5–7: open snipit tab, read cards, pick
-			await clickWait($(SEL.REFRESH_SNIPS), 2000); // open the snipit tab so the gallery loads the latest cards
+			const snipTab = visibleOr(SEL.REFRESH_SNIPS);
+			if (snipTab) await clickWait(snipTab, 2000); // open the snipit tab so the gallery loads the latest cards
 			const shots = scrapeScreenshots();
 			const screenshots = (await askAddScreenshots(shots.length)) ? await pickScreenshots(shots) : [];
 			// Step 8: build and insert the note
@@ -1553,17 +1653,19 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				return;
 			if (!(await insertNote(buildNoteTemplateHTML(null), false))) return;
 			clearTimeout(state.removeTimer);
-			state.removeTimer = setTimeout(
-				() =>
-					$(
-						".cdtx__uioncall_control-remove",
-						getVisibleCaseNote() || document,
-					)?.click(),
-				AUTO_REMOVE_MS,
-			);
+			state.removeTimer = setTimeout(() => {
+				state.removeTimer = null;
+				if (flupBtn.dataset.busy || !state.clickerInterval) return;
+				$(
+					".cdtx__uioncall_control-remove",
+					getVisibleCaseNote() || document,
+				)?.click();
+			}, AUTO_REMOVE_MS);
 		};
 		const setAuto = (on) => {
 			clearInterval(state.clickerInterval);
+			clearTimeout(state.removeTimer);
+			state.removeTimer = null;
 			state.clickerInterval = on
 				? setInterval(autoInsertTick, AUTO_INSERT_MS)
 				: null;
@@ -1610,6 +1712,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	};
 
 	const init = () => {
+		window.__TDCX_FEATURE__ = "CaseConnect";
 		const panel = buildPanel();
 		const listeners = [
 			["pointerdown", stripDelBtnsOnSubmit],
@@ -1624,7 +1727,9 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			for (const [type, fn] of listeners)
 				window.removeEventListener(type, fn, true);
 			state.closeTaskPop?.();
+			state.closeModal?.();
 			panel.remove();
+			$("#qm-styles")?.remove();
 		});
 	};
 

@@ -82,7 +82,6 @@
         let cancelled = false;
         let sleepTimer = null;
         let sleepResolve = null;
-        let decorateTimer = null;
         let hideTimer = null;
         let fadeTimer = null;
         const wait = (ms) =>
@@ -98,12 +97,12 @@
             clearTimeout(sleepTimer);
             sleepResolve?.();
             sleepResolve = null;
-            clearTimeout(decorateTimer);
             clearTimeout(hideTimer);
             clearTimeout(fadeTimer);
             container.remove();
             $("#aw-styles")?.remove();
         };
+        window.__TDCX_FEATURE__ = "AdWords";
 
         const loadCard = el("div", {
             id: "aw-loading",
@@ -132,15 +131,27 @@
                 fadeTimer = setTimeout(() => {
                     if (cancelled) return;
                     loadCard.remove();
-                    if (!container.children.length) container.remove();
+                    if (!container.children.length) {
+                        container.remove();
+                        $("#aw-styles")?.remove();
+                    }
                 }, 260);
             }, delay);
         };
 
-        const ensure500Rows = async () => {
-            const btn = $(
+        const isShown = (n) =>
+            !("getBoundingClientRect" in n) ||
+            n.getBoundingClientRect().width > 0;
+
+        const findPaginationBtn = () => {
+            const btns = $$(
                 'pagination-bar [aria-label*="Show rows"], pagination-bar dropdown-button [buttondecorator], pagination-bar dropdown-button .button',
             );
+            return btns.find(isShown) || btns[0] || null;
+        };
+
+        const ensure500Rows = async () => {
+            const btn = findPaginationBtn();
             if (!btn) return;
             const curText = $(".button-text", btn)?.textContent?.trim();
             if (
@@ -171,21 +182,14 @@
                 const matches = all.filter(
                     (n) => n.textContent?.trim() === "500",
                 );
-                return (
-                    matches.find(
-                        (n) =>
-                            !("getBoundingClientRect" in n) ||
-                            n.getBoundingClientRect().width > 0,
-                    ) ||
-                    matches[0] ||
-                    null
-                );
+                return matches.find(isShown) || matches[0] || null;
             };
 
-            let opt500 = null;
-            for (let i = 0; i < 15 && !(opt500 = findOpt()); i++) {
+            let opt500 = findOpt();
+            for (let i = 0; i < 15 && !opt500; i++) {
                 await wait(100);
                 if (cancelled) return;
+                opt500 = findOpt();
             }
             if (!opt500) {
                 if (btn.getAttribute("aria-expanded") === "true") btn.click();
@@ -199,7 +203,9 @@
             for (let i = 0; i < 25; i++) {
                 await wait(200);
                 if (cancelled) return;
-                const nowBtnText = $(".button-text", btn)?.textContent?.trim();
+                const curBtn = btn.isConnected ? btn : findPaginationBtn();
+                const nowBtnText =
+                    curBtn && $(".button-text", curBtn)?.textContent?.trim();
                 const nowCount = $$(".particle-table-row").length;
                 const nowRange =
                     $("pagination-bar .selected")?.innerText?.trim() || "";
@@ -223,17 +229,21 @@
             }
         };
 
-        setLoading("Loading conversion data...");
+        const navGoals = $('[id="navigation.goals"]');
+        const clickedGoals = Boolean(navGoals && !$(".selected", navGoals));
+        if (clickedGoals) {
+            $("a", navGoals)?.click();
+            setLoading("Opening Goals & Diagnostics...");
+        } else {
+            setLoading("Loading conversion data...");
+        }
 
-        let data;
-        for (
-            let i = 0;
-            i < 5 &&
-            !(data = window.conversions_data?.SHARED_ALL_ENABLED_CONVERSIONS);
-            i++
-        ) {
-            await wait(600);
+        const maxDataPolls = clickedGoals ? 10 : 5;
+        let data = window.conversions_data?.SHARED_ALL_ENABLED_CONVERSIONS;
+        for (let i = 0; i < maxDataPolls && !data; i++) {
+            await wait(500);
             if (cancelled) return;
+            data = window.conversions_data?.SHARED_ALL_ENABLED_CONVERSIONS;
         }
         if (!data) {
             console.warn(
@@ -242,18 +252,16 @@
             return finishLoading("warn", "No conversion data found", 2500);
         }
 
-        const navGoals = $('[id="navigation.goals"]');
-        const clickedGoals = Boolean(navGoals && !$(".selected", navGoals));
-        if (clickedGoals) $("a", navGoals)?.click();
-        setLoading(
-            clickedGoals
-                ? "Opening Goals & Diagnostics..."
-                : "Waiting for Diagnostics view...",
-        );
-
-        for (let i = 0; i < 25 && !$('[id*="diagnosticsHome"]'); i++) {
-            await wait(200);
-            if (cancelled) return;
+        if (!$('[id*="diagnosticsHome"]')) {
+            setLoading(
+                clickedGoals
+                    ? "Opening Goals & Diagnostics..."
+                    : "Waiting for Diagnostics view...",
+            );
+            for (let i = 0; i < 25 && !$('[id*="diagnosticsHome"]'); i++) {
+                await wait(200);
+                if (cancelled) return;
+            }
         }
 
         await ensure500Rows();
@@ -304,7 +312,8 @@
             },
         });
 
-        $$(".expand-more").forEach((b) => b.click());
+        const expandBtns = $$(".expand-more");
+        expandBtns.forEach((b) => b.click());
 
         let parsed;
         try {
@@ -323,106 +332,130 @@
 
         const dataMap = new Map(parsed[1].map((item) => [item[1], item]));
         const rawDiag = window.conversions_data?.CONVERSION_DIAGNOSTICS;
-        const diagData = typeof rawDiag === "string" ? rawDiag : "";
-        const inDiag = (id) =>
-            Boolean(
-                id &&
-                diagData &&
+        const diagData =
+            typeof rawDiag === "string"
+                ? rawDiag
+                : rawDiag
+                  ? JSON.stringify(rawDiag)
+                  : "";
+        const diagCache = new Map();
+        const inDiag = (id) => {
+            if (!id || !diagData) return false;
+            const key = String(id);
+            if (diagCache.has(key)) return diagCache.get(key);
+            const hit =
+                diagData.includes(key) &&
                 new RegExp(
-                    `\\b${String(id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
-                ).test(diagData),
-            );
+                    `\\b${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+                ).test(diagData);
+            diagCache.set(key, hit);
+            return hit;
+        };
 
         setLoading("Formatting conversion rows...");
-        decorateTimer = setTimeout(() => {
+        if (expandBtns.length) {
+            await wait(300);
             if (cancelled) return;
-            try {
-                for (const cell of $$(".conversion-name-cell .internal")) {
-                    const row = cell.closest(".particle-table-row");
-                    const sourceCell =
-                        row &&
-                        $('[essfield="aggregated_conversion_source"]', row);
-                    const origSource = sourceCell
-                        ? (sourceCell.dataset.origSource ||=
-                              sourceCell.innerText?.trim() || "")
-                        : "";
-
-                    if (row && !origSource.toLowerCase().includes("web")) {
-                        row.classList.add("aw-hide");
-                        continue;
-                    }
-                    const originalText = (
-                        cell.dataset.originalId ||
-                        cell.innerText ||
-                        ""
-                    ).trim();
-                    const num = originalText.match(/\d+/)?.[0];
-                    if (num) cell.dataset.originalId = num;
-                    const convActionId =
-                        num ||
-                        $("a.ess-cell-link", row)?.href?.match(
-                            /ctId=(\d+)/,
-                        )?.[1] ||
-                        "";
-
-                    const mapped = dataMap.get(originalText);
-                    if (!mapped) continue;
-
-                    const [type, convId] =
-                        mapped[11] === 1
-                            ? [
-                                  "aw-ads",
-                                  mapped[64]?.[2]?.[4]
-                                      ?.split("'")?.[7]
-                                      ?.split("/")?.[1],
-                              ]
-                            : mapped[11] === 32
-                              ? [
-                                    "aw-ga4",
-                                    mapped[64]?.[1]?.[4]?.split("'")?.[3],
-                                ]
-                              : [];
-
-                    const host =
-                        $("conversion-source-cell", sourceCell) ||
-                        sourceCell ||
-                        cell.parentNode ||
-                        cell;
-                    if (sourceCell) sourceCell.classList.add("aw-src-cell");
-
-                    if (type && convId && sourceCell && !$(".aw-src-badge", host)) {
-                        const badge = el("span", {
-                            className: `aw-src-badge ${type}`,
-                            text: convId,
-                            title: `Click to copy: ${convId}`,
-                            parent: host,
-                        });
-                        setupCopy(badge, convId);
-                    }
-                    if (
-                        (inDiag(convActionId) || inDiag(convId)) &&
-                        !$(".aw-ec-badge", host)
-                    ) {
-                        el("span", {
-                            className: "aw-ec-badge",
-                            text: "EC",
-                            title: "Enhanced Conversions Enabled",
-                            parent: host,
-                        });
-                    }
+            let prevRows = $$(".conversion-name-cell .internal").length;
+            let stable = 0;
+            for (let i = 0; i < 8; i++) {
+                await wait(150);
+                if (cancelled) return;
+                const curRows = $$(".conversion-name-cell .internal").length;
+                const loadingBar = $(
+                    "conversion-container-loader .progress-bar",
+                )?.children.length;
+                if (!loadingBar && curRows === prevRows) {
+                    if (++stable >= 2) break;
+                } else {
+                    stable = 0;
                 }
-                for (const card of $$(
-                    "category-conversions-container-view, conversion-goal-card",
-                )) {
-                    if (!$(".particle-table-row:not(.aw-hide)", card))
-                        card.style.display = "none";
-                }
-                finishLoading("done", "Ready", 900);
-            } catch (e) {
-                console.error("Adwords decorate failed", e);
-                finishLoading("warn", "Failed to format rows", 2500);
+                prevRows = curRows;
             }
-        }, 1200);
+        }
+
+        if (cancelled) return;
+        try {
+            for (const cell of $$(".conversion-name-cell .internal")) {
+                const row = cell.closest(".particle-table-row");
+                const sourceCell =
+                    row &&
+                    $('[essfield="aggregated_conversion_source"]', row);
+                const origSource = sourceCell
+                    ? (sourceCell.dataset.origSource ||=
+                          sourceCell.innerText?.trim() || "")
+                    : "";
+
+                if (row && !origSource.toLowerCase().includes("web")) {
+                    row.classList.add("aw-hide");
+                    continue;
+                }
+                const rawText = (cell.dataset.originalText ||= (
+                    cell.innerText || ""
+                ).trim());
+                const num = rawText.match(/\d+/)?.[0];
+                if (num) cell.dataset.originalId = num;
+                const convActionId =
+                    num ||
+                    $("a.ess-cell-link", row)?.href?.match(/ctId=(\d+)/)?.[1] ||
+                    "";
+
+                const mapped =
+                    dataMap.get(rawText) ||
+                    (convActionId && dataMap.get(convActionId));
+                if (!mapped) continue;
+
+                const [type, convId] =
+                    mapped[11] === 1
+                        ? [
+                              "aw-ads",
+                              mapped[64]?.[2]?.[4]
+                                  ?.split("'")?.[7]
+                                  ?.split("/")?.[1],
+                          ]
+                        : mapped[11] === 32
+                          ? ["aw-ga4", mapped[64]?.[1]?.[4]?.split("'")?.[3]]
+                          : [];
+
+                const host =
+                    $("conversion-source-cell", sourceCell) ||
+                    sourceCell ||
+                    cell.parentNode ||
+                    cell;
+                if (sourceCell) sourceCell.classList.add("aw-src-cell");
+
+                if (type && convId && sourceCell && !$(".aw-src-badge", host)) {
+                    const badge = el("span", {
+                        className: `aw-src-badge ${type}`,
+                        text: convId,
+                        title: `Click to copy: ${convId}`,
+                        parent: host,
+                    });
+                    setupCopy(badge, convId);
+                }
+                if (
+                    (inDiag(convActionId) || inDiag(convId)) &&
+                    !$(".aw-ec-badge", host)
+                ) {
+                    el("span", {
+                        className: "aw-ec-badge",
+                        text: "EC",
+                        title: "Enhanced Conversions Enabled",
+                        parent: host,
+                    });
+                }
+            }
+            for (const card of $$(
+                "category-conversions-container-view, conversion-goal-card",
+            )) {
+                if (!$(".particle-table-row:not(.aw-hide)", card))
+                    card.style.display = "none";
+            }
+            finishLoading("done", "Ready", 900);
+        } catch (e) {
+            console.error("Adwords decorate failed", e);
+            finishLoading("warn", "Failed to format rows", 2500);
+        }
     };
 
     const start = () =>
