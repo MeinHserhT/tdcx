@@ -148,6 +148,7 @@
 	const AUTO_REMOVE_MS = 6000;
 	const QPLUS_EXT_ID = "gnhkacnhcenacadhaohjdkmkgfikdkoh";
 	const QPLUS_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+	const GAUGE_URL = "https://gauge.corp.google.com/";
 	const GAUGE_FIXED_ID_1 = "afffa910-23c5-440e-8896-7e794cc3b450";
 	const GAUGE_POOLS = {
 		live_transfer: ["a3ccf987-96f8-451e-a5b7-f38dd9db9145", "0a1eb689-3d63-43b6-bb2b-7c16d347a927"],
@@ -826,7 +827,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	const extGetStore = async (action, fallbackAction, key, ms = 1500) => {
 		const out = await extSend({ action, key }, ms);
-		if (!out.connected) return null;
+		if (!out.connected) return undefined;
 		if (out.res?.data != null) return safeParseJson(out.res.data) ?? out.res.data;
 		const legacy = await extSend({ action: fallbackAction, keys: [key] }, Math.min(ms, 900));
 		const data = legacy.res?.data ?? legacy.res;
@@ -931,12 +932,13 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		}
 	};
 
-	// shortcut: live Gauge crawl requires extension gnhkacnhcenacadhaohjdkmkgfikdkoh + gauge_wiz_data; falls back to NA if absent
+	// shortcut: live Gauge crawl requires extension gnhkacnhcenacadhaohjdkmkgfikdkoh + gauge_wiz_data; signals needsGaugeVisit when the session is missing or invalid
 	const crawlGaugeLive = async (knownIds) => {
 		const wiz = await extGetStore("SESSION_GET", "GET_SESSION_STORAGE", "gauge_wiz_data");
+		if (wiz === undefined) return { items: [], needsGaugeVisit: false };
 		const at = wiz?.SNlM0e || wiz?.atToken || wiz?.at;
 		const ldap = String(wiz?.oPEP7c || wiz?.ldap || getLdap()).split("@")[0].trim();
-		if (!at || !ldap) return [];
+		if (!at || !ldap) return { items: [], needsGaugeVisit: true };
 		const st = safeParseJson(localStorage.getItem("gauge_crawler_settings"));
 		const pools = (Array.isArray(st?.categories) ? st.categories.filter((c) => GAUGE_POOLS[c]) : []);
 		const cats = pools.length ? pools : Object.keys(GAUGE_POOLS);
@@ -946,6 +948,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		start.setDate(tomorrow.getDate() - 14);
 		const range = [start.getTime() * 1000, tomorrow.getTime() * 1000];
 		const baseUrl = "https://gauge.corp.google.com/_/GaugeUi/data/batchexecute";
+		let gotValidRpc = false;
 		const queues = await Promise.all(
 			cats.map(async (cat) => {
 				try {
@@ -953,11 +956,14 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					const src = encodeURIComponent(`/reports/${GAUGE_FIXED_ID_1}/${id2}/${id3}`);
 					const req = [[["cxEPNd", JSON.stringify([[GAUGE_FIXED_ID_1, id2, id3], 1, range, [ldap], null, null, [25], null, 1, 1]), null, "generic"]]];
 					const txt = await extFetchText(`${baseUrl}?rpcids=cxEPNd&source-path=${src}&hl=en&rt=c`, `f.req=${encodeURIComponent(JSON.stringify(req))}&at=${encodeURIComponent(at)}&`);
-					const lp = safeParseJson(parseGaugeChunks(txt)[0]);
+					const chunks = parseGaugeChunks(txt);
+					if (chunks.length) gotValidRpc = true;
+					const lp = safeParseJson(chunks[0]);
 					return Array.isArray(lp?.[0]) ? lp[0].filter((id) => typeof id === "string" && QPLUS_UUID_RE.test(id)) : [];
 				} catch { return []; }
 			}),
 		);
+		if (!gotValidRpc) return { items: [], needsGaugeVisit: true };
 		const seen = new Set();
 		const candidates = [];
 		for (let i = 0; candidates.length < 40; i++) {
@@ -992,11 +998,11 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				if (item?.sampleId && !merged.has(item.sampleId)) merged.set(item.sampleId, item);
 			state.qplusCache = [...merged.values()].slice(0, 40);
 		}
-		return state.qplusCache;
+		return { items: state.qplusCache, needsGaugeVisit: false };
 	};
 
-	const fetchQPlusForCase = async (caseId) => {
-		if (!caseId) return null;
+	const fetchQPlusForCase = async (caseId, { forceLive = false } = {}) => {
+		if (!caseId) return { entry: null, needsGaugeVisit: false };
 		const matches = new Map();
 		const knownIds = new Set();
 		try {
@@ -1016,12 +1022,16 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		}
 		const fromCache = (list) => list.filter((e) => e.caseId === caseId).forEach((e) => upsertQPlus(matches, e));
 		fromCache(state.qplusCache);
-		if (!matches.size && Date.now() - state.qplusCrawledAt > 20000) {
+		let needsGaugeVisit = false;
+		if (!matches.size && (forceLive || Date.now() - state.qplusCrawledAt > 20000)) {
 			try {
-				fromCache(await crawlGaugeLive(knownIds));
+				const live = await crawlGaugeLive(knownIds);
+				needsGaugeVisit = Boolean(live?.needsGaugeVisit);
+				fromCache(live?.items || []);
 			} catch { }
 		}
-		return [...matches.values()].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0] || null;
+		const entry = [...matches.values()].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0] || null;
+		return { entry, needsGaugeVisit: !entry && needsGaugeVisit };
 	};
 
 	// === 5. Note builder ===
@@ -1596,6 +1606,33 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			modalBtn(actions, "No, skip", NEUTRAL_BTN, () => close(false));
 		});
 
+	const promptGaugeVisit = (onRetry) =>
+		new Promise((resolve) => {
+			const { modal, close } = openModal((v) => resolve(v || null));
+			el("div", { text: "Chưa truy cập trang Gauge", parent: modal, style: MODAL_TITLE });
+			const sub = el("div", {
+				text: "Mở trang Gauge để lấy phiên đăng nhập rồi bấm thử lại để tự động crawl Q+.",
+				parent: modal,
+				style: MODAL_SUB,
+			});
+			const actions = modalActions(modal);
+			modalBtn(actions, "Mở trang Gauge ↗", PALETTE[0], () =>
+				window.open(GAUGE_URL, "_blank", "noopener"),
+			);
+			const retryBtn = modalBtn(actions, "Thử crawl lại Q+", PALETTE[1], async () => {
+				if (retryBtn.disabled) return;
+				retryBtn.disabled = true;
+				retryBtn.textContent = "Đang crawl Q+...";
+				const res = await onRetry();
+				if (res?.entry) return close(res.entry);
+				if (!res?.needsGaugeVisit) return close(null);
+				sub.textContent = "Vẫn chưa có phiên Gauge — hãy đợi trang Gauge tải xong rồi bấm thử lại.";
+				retryBtn.textContent = "Thử crawl lại Q+";
+				retryBtn.disabled = false;
+			});
+			modalBtn(actions, "Bỏ qua (để NA)", NEUTRAL_BTN, () => close(null));
+		});
+
 	const pickScreenshots = (shots) =>
 		new Promise((resolve) => {
 			const { modal, close } = openModal((v) => resolve(v || []), "min(1600px, 96vw)");
@@ -2101,7 +2138,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			await clickWait(visibleOr('[aria-label="Overview"]'), 300);
 			const overviewTasks = scrapeDomTasks();
 			const caseId = scrapeCaseId();
-			const qplusPromise = fetchQPlusForCase(caseId).catch(() => null);
+			const qplusPromise = fetchQPlusForCase(caseId).catch(() => ({ entry: null, needsGaugeVisit: false }));
 			const advertiserName = scrapeAdvertiserName();
 			const companyName = scrapeCompanyName();
 			const websiteUrl = scrapeWebsiteUrl();
@@ -2129,7 +2166,16 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			if (snipTab) await clickWait(snipTab, 2000);
 			const shots = scrapeScreenshots();
 			const screenshots = (await askAddScreenshots(shots.length)) ? await pickScreenshots(shots) : [];
-			const qplusEntry = await Promise.race([qplusPromise, sleep(2500).then(() => null)]);
+			const qplusRes = await Promise.race([
+				qplusPromise,
+				sleep(2500).then(() => ({ entry: null, needsGaugeVisit: false })),
+			]);
+			let qplusEntry = qplusRes?.entry || null;
+			if (!qplusEntry && qplusRes?.needsGaugeVisit) {
+				qplusEntry = await promptGaugeVisit(() =>
+					fetchQPlusForCase(caseId, { forceLive: true }).catch(() => ({ entry: null, needsGaugeVisit: true })),
+				);
+			}
 			const html = buildNoteTemplateHTML(templateKey, {
 				verifiedTags,
 				domTasks: overviewTasks || scrapeDomTasks(),
