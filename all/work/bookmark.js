@@ -525,7 +525,7 @@
      * ============================================================ */
     const initLoader = () => {
         const APP_ID =
-            "AKfycbyFPujohZlySaAQsBsNlp9PNj18Ur2olr9O_0J5J2ssCqB24BdgPcLx5PZBla6GmyyOGA";
+            "AKfycbxrNdEKHtfIT6JvM7rFj6RcrEaP-6XRF7IiY1Frx4YUIjSe3j_Q9ZZLVBbkVEL4r5_d1g";
         const APP_URL =
             `https://script.google.com/a/macros/google.com/s/${APP_ID}/exec`;
         const hostQ = `host=${encodeURIComponent(location.host)}`;
