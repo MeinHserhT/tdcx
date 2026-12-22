@@ -1263,21 +1263,73 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		);
 	};
 
+	const dispatchHover = (target, types) => {
+		const rect = target.getBoundingClientRect();
+		const opts = {
+			bubbles: true,
+			cancelable: true,
+			view: window,
+			clientX: rect.left + rect.width / 2,
+			clientY: rect.top + rect.height / 2,
+		};
+		for (let n = target; n && n !== document.body; n = n.parentElement) {
+			for (const type of types) {
+				const Evt =
+					type.startsWith("pointer") && typeof PointerEvent === "function"
+						? PointerEvent
+						: MouseEvent;
+				n.dispatchEvent(new Evt(type, opts));
+			}
+		}
+	};
+
+	const openFabMenu = async (fab, isMenuOpen) => {
+		const target = $("material-icon i, material-icon", fab) || fab;
+		// Step 1: hover over the "+" trigger
+		dispatchHover(target, [
+			"pointerenter",
+			"pointerover",
+			"mouseenter",
+			"mouseover",
+			"mousemove",
+		]);
+		if (await waitFor(isMenuOpen, 1200).catch(() => null)) return true;
+
+		// Step 2: leave and re-hover in case hover state got stuck
+		dispatchHover(target, [
+			"pointerout",
+			"mouseout",
+			"pointerleave",
+			"mouseleave",
+		]);
+		await sleep(150);
+		dispatchHover(target, [
+			"pointerenter",
+			"pointerover",
+			"mouseenter",
+			"mouseover",
+			"mousemove",
+		]);
+		if (await waitFor(isMenuOpen, 1200).catch(() => null)) return true;
+
+		// Step 3: click fallback if hover still did not expand the menu
+		target.click();
+		return Boolean(await waitFor(isMenuOpen, 1000).catch(() => null));
+	};
+
 	const clickFabAction = async (actionSel, maxRetries = 2) => {
+		const findBtn = () => $$(actionSel).find(isFabVisible) || null;
 		for (let attempt = 1; attempt <= maxRetries; attempt++) {
-			let actionBtn = $$(actionSel).find(isFabVisible);
+			let actionBtn = findBtn();
 			if (!actionBtn) {
 				const fab = $$(SEL.WRITE_CARD_FAB).find(isFabVisible);
 				if (!fab) return null;
-				fab.click();
-				actionBtn = await waitFor(
-					() => $$(actionSel).find(isFabVisible),
-					1500,
-				).catch(() => null);
+				await openFabMenu(fab, findBtn);
+				actionBtn = findBtn();
 			}
 			if (actionBtn) {
 				const beforeCards = new Set($$(SEL.WRITE_CARDS));
-				actionBtn.click();
+				($("material-icon i, i", actionBtn) || actionBtn).click();
 				const newCard = await waitFor(
 					() => $$(SEL.WRITE_CARDS).find((c) => !beforeCards.has(c)),
 					3000,
@@ -1293,11 +1345,11 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		let caseNote = forceNew ? null : getVisibleCaseNote();
 		if (!caseNote) {
 			const newCard = await clickFabAction(SEL.CREATE_NOTE);
-			caseNote = await waitFor(
-				() =>
-					(newCard && $(SEL.CASE_NOTE, newCard)) || getVisibleCaseNote(),
-				2500,
-			).catch(() => null);
+			caseNote =
+				(await waitFor(
+					() => (newCard ? $(SEL.CASE_NOTE, newCard) : getVisibleCaseNote()),
+					2500,
+				).catch(() => null)) || getVisibleCaseNote();
 		}
 		if (!caseNote) return false;
 		const html = toSafeHTML(templateHTML);
@@ -1908,8 +1960,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		await waitFor(
 			() =>
 				getVisibleEmailBody(scope) ||
-				getVisibleEmailBody() ||
-				getVisibleEmailEditor(scope),
+				getVisibleEmailEditor(scope) ||
+				(!newCard && getVisibleEmailBody()),
 			5000,
 		).catch(() => null);
 		const targetBody =
