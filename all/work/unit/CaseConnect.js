@@ -4,7 +4,7 @@
  * Map (search "// ==="):
  *   1. Bootstrap    – safe re-run: tears down the previous instance
  *   2. Utils        – generic DOM / string / date helpers
- *   3. Config       – selectors, task types, sub-status tree, note templates, styles
+ *   3. Config       – selectors, task types, sub-status tree, note/email templates, styles
  *   4. Scrapers     – read case data from the page (read-only)
  *   5. Note builder – case-note table HTML
  *   6. Note editing – insert note, EC rows, delete row, clear "NA", strip on submit
@@ -14,6 +14,7 @@
  *
  * Editing rules:
  *   - New sub-status preset: add it to NOTE_TEMPLATES and reference its key in STEP_OPTIONS.
+ *   - New sub-status email: add { title, icon, body, footer?, afterFooter? } to EMAIL_TEMPLATES (tokens: {adv}, {caseId}, {company}, {days}, {tag}, {url}).
  *   - New page selector: add it to SEL, never inline it.
  *   - Anything to undo on re-run (listeners, timers, observers) must be pushed to `cleanups`.
  */
@@ -187,6 +188,10 @@
 		IS_NEW: ".isnew", // un-crawled case: clicking it crawls data and renders the info fields
 		REFRESH_SNIPS: '[data-tab-id="case-snipit"]',
 		SHOT_CARD: ".cs-img-card[data-id]",
+		CREATE_EMAIL: '[aria-label="Create new email"]',
+		EMAIL_BODY: "#email-body-content",
+		EMAIL_EDITOR:
+			'[aria-label*="Email body" i], [aria-label*="Message body" i], .email-body [contenteditable="true"], email-editor [contenteditable="true"]',
 	};
 
 	const HL = { bg: "#ffe066", fg: "#c92a2a" };
@@ -454,6 +459,79 @@
 			...BASE_COMMENTS,
 		],
 	});
+	const EMAIL_ICON_BASE =
+		"https://storage.googleapis.com/fwm-emea-client-emails/google/14406_Gtech_Solutions/";
+	const SO_COMPLETE_EMAIL = {
+		title: "Đã thiết lập xong thẻ Google Ads của bạn",
+		icon: "IN_Not_Reachable_ts_in_nrch.png",
+		body: [
+			"Xin chào {adv},",
+			"Cảm ơn bạn đã dành thời gian gặp gỡ chúng tôi hôm nay. Chúng tôi đã thiết lập xong <strong>{tag}</strong> và xác nhận rằng thẻ của bạn đang hoạt động và nhận dữ liệu.",
+			"<strong>Những điều cần lưu ý trong tương lai:</strong><ul><li><strong>Báo cáo trong Google Ads:</strong> Google Ads chỉ ghi nhận những lượt chuyển đổi đến từ các lượt nhấp vào quảng cáo đang hoạt động của bạn (không phải lượt truy cập trang web nói chung hoặc lượt gửi biểu mẫu thử nghiệm) và có thể mất từ 24 đến 48 giờ để dữ liệu lượt chuyển đổi mới xuất hiện trong báo cáo của bạn.</li><li><strong>Bản cập nhật trang web trong tương lai:</strong> Nếu bạn hoặc người quản lý trang web cập nhật giao diện, trình bổ trợ hoặc mã của trang web trong tương lai, vui lòng đảm bảo rằng thẻ Google của bạn vẫn được giữ nguyên để hoạt động theo dõi không bị gián đoạn.</li></ul>",
+			"Chúng tôi đã hoàn tất mọi việc liên quan đến yêu cầu này (<strong>Yêu cầu {caseId}</strong>), nên bạn không cần làm gì thêm. Nếu có thắc mắc hoặc nhận thấy vấn đề nào với quy trình thiết lập thẻ mà chúng tôi đã hoàn tất hôm nay, bạn chỉ cần trả lời email này. Chúng tôi sẽ rất sẵn lòng xem xét.",
+			"Xin cảm ơn!",
+		],
+		footer:
+			"<em>Mã tham chiếu: {caseId}</em><em> (Vui lòng giữ mã này trong thư trả lời để chúng tôi có thể hỗ trợ bạn nhanh hơn.)</em>",
+	};
+	const SO_CONSULT_EMAIL = {
+		title: "Tóm tắt buổi tư vấn về thẻ Google Ads",
+		icon: "IN_Not_Reachable_ts_in_nrch.png",
+		body: [
+			"Chào {adv},",
+			"<strong>Cảm ơn bạn đã dành thời gian gặp gỡ chúng tôi hôm nay. Sau đây là thông tin tóm tắt nhanh về buổi tư vấn của chúng ta cho Trường hợp {caseId}:</strong>",
+			'<ul style="margin: 0; padding-left: 20px;"><li style="margin-bottom: 8px;">Những điều chúng tôi đã kiểm tra: Chúng tôi đã xem xét chế độ thiết lập cho <strong>{tag}</strong> và xác nhận rằng thẻ cũng như báo cáo của bạn đang hoạt động như mong đợi, vì vậy, bạn không cần thay đổi mã trên trang web của mình hôm nay.</li><li style="margin-bottom: 8px;"><strong>Những điều chúng tôi đã trình bày:</strong> Trong cuộc gọi, chúng ta cũng đã trình bày về <strong><span class="field">{Nhân viên hỗ trợ: Sửa lại 1 trong các ví dụ nhanh dưới đây cho hợp với cuộc gọi của bạn}</span></strong>. Để tham khảo, bạn cũng có thể xem hướng dẫn này: <strong><span class="field">{Nhân viên hỗ trợ: Chèn đường liên kết đến Trung tâm trợ giúp nếu được chia sẻ, nếu không thì xoá câu này}</span></strong>.</li><li><strong>Nếu bạn cần gì khác:</strong> Chúng tôi đã hoàn tất mọi việc liên quan đến yêu cầu này, vì vậy, bạn không cần làm gì thêm ngay bây giờ. Nếu có thắc mắc về những điều chúng tôi đã trình bày hôm nay, bạn chỉ cần trả lời email này. Chúng tôi sẽ rất sẵn lòng trợ giúp.</li></ul>',
+			"Xin cảm ơn!",
+		],
+		footer:
+			"<em>Mã tham chiếu: {caseId} (Vui lòng giữ mã này trong thư trả lời để chúng tôi có thể hỗ trợ bạn nhanh hơn.)</em>",
+	};
+	// Sub-status email copy only; rendered by buildEmailInnerHTML(). Tokens: {adv}, {caseId}, {company}, {days}, {tag}, {url}.
+	const EMAIL_TEMPLATES = {
+		IN_CONSULT: {
+			title: "Chúng tôi đang xem xét<br>trường hợp của bạn",
+			icon: "NI_In_Consult_ts_ni_ic.png",
+			body: [
+				"{adv} thân mến!",
+				"Liên quan đến việc giải quyết trường hợp của bạn, chúng tôi đã tham khảo ý kiến của nhóm hỗ trợ nội bộ về trường hợp {caseId} cho {company}.",
+				"Chúng tôi sẽ cho bạn biết thông tin cập nhật sau {days} tới hoặc ngay khi nhận được ý kiến phản hồi của họ.",
+				"Cảm ơn bạn đã kiên nhẫn trong lúc chúng tôi giải quyết vấn đề này.",
+			],
+		},
+		"SO - Implementation Only": SO_COMPLETE_EMAIL,
+		"SO - Verified": SO_COMPLETE_EMAIL,
+		"SO - Education Only": SO_CONSULT_EMAIL,
+		"SO - Troubleshooting Only": SO_CONSULT_EMAIL,
+		WAITING_INPUT: {
+			title: "Cần thêm thông tin để hoàn tất<br>thiết lập thẻ Google Ads",
+			icon: "NI_In_Consult_ts_ni_ic.png",
+			body: [
+				"Chào <strong>{adv}</strong>,",
+				"Cảm ơn bạn đã trao đổi với Nhóm phụ trách Thẻ Google về việc thiết lập {tag} cho <strong>{url}</strong>.",
+				"Để hoàn tất việc thiết lập và xác minh hoạt động theo dõi, giúp bạn đo lường chính xác khách hàng tiềm năng và doanh số, chúng tôi đang chờ bạn thực hiện bước tiếp theo sau đây:",
+				'<ul style="margin: 0; padding-left: 20px;"><li><strong>Việc chúng tôi cần bạn thực hiện:</strong> <strong><span class="field">{Nhân viên hỗ trợ: Sao chép và sửa lại 1 bước cần thực hiện sau buổi thảo luận trong số các ví dụ nhanh bên dưới, hoặc viết ra bước cụ thể đã được thảo luận trong cuộc gọi.}</span></strong></li></ul>',
+				'<strong>Các bước tiếp theo khi bạn đã sẵn sàng:</strong><ul style="margin: 8px 0 0; padding-left: 20px;"><li style="margin-bottom: 8px;"><strong>Trả lời trực tiếp email này:</strong> Ngay sau khi hoàn tất bước trên, bạn chỉ cần phản hồi email này (hoặc gửi cho tôi 2 đến 3 mốc thời gian thuận tiện để chúng ta trao đổi nhanh qua điện thoại), tôi sẽ hỗ trợ bạn hoàn tất và xác minh các bước thiết lập.</li><li><strong>Thời hạn:</strong> Chúng tôi sẽ giữ yêu cầu của bạn ở trạng thái mở và liên hệ lại với bạn sau 48 giờ tới. Nếu bạn cần thêm thời gian để trao đổi với bộ phận kỹ thuật hoặc người quản lý trang web, hãy phản hồi để chúng tôi biết. Chúng tôi luôn sẵn lòng giữ phiếu yêu cầu hỗ trợ này ở trạng thái mở để đợi bạn.</li></ul>',
+				"Xin cảm ơn!",
+			],
+			footer:
+				"<em>Mã tham chiếu: {caseId} (Vui lòng không xoá Mã tham chiếu để chúng tôi có thể trả lời bạn nhanh hơn.)</em>",
+			afterFooter:
+				'<p style="margin: 0 0 8px;"><strong>Các ví dụ nhanh cho nhân viên hỗ trợ (Sao chép và sửa lại 1 ví dụ cho hợp để đưa vào phần "Việc chúng tôi cần bạn thực hiện" ở trên)</strong></p><ul style="margin: 0; padding-left: 20px;"><li><strong>Ví dụ 1 (Cài đặt vùng chứa GTM hoặc mã trang web thông qua nhà phát triển):</strong> "Vui lòng yêu cầu người quản lý trang web của bạn dán mã vùng chứa Trình quản lý thẻ của Google (hoặc đoạn mã sự kiện tuỳ chỉnh) mà chúng tôi đã chia sẻ vào mã trang web của bạn, rồi trả lời email này sau khi mã đó đã được triển khai."</li><li><strong>Ví dụ 2 (Cấp quyền quản trị cho Google Ads, GTM, GA4 hoặc trang web):</strong> "Vui lòng cấp quyền Quản trị viên cho [tài khoản Google Ads/vùng chứa Trình quản lý thẻ của Google/tài sản Google Analytics 4/hệ thống phụ trợ WordPress] của bạn (hoặc mời người có quyền Quản trị viên) và trả lời email này khi đã sẵn sàng."</li><li><strong>Ví dụ 3 (Cập nhật biểu mẫu trên trang web hoặc đường liên kết đến số điện thoại có thể nhấp):</strong> "Vui lòng yêu cầu nhà phát triển web của bạn [cập nhật biểu mẫu khách hàng tiềm năng để email hoặc số điện thoại của khách hàng là thông tin bắt buộc và được chuyển đến trang xác nhận/biến số điện thoại trên trang web của bạn thành đường liên kết \'tel:\' có thể nhấp] để thẻ của chúng tôi có thể phát hiện từng lượt chuyển đổi."</li><li><strong>Ví dụ 4 (Chuẩn bị CRM hoặc Google Trang tính cho khách hàng tiềm năng ngoại tuyến):</strong> "Vui lòng [định dạng Google Trang tính của bạn theo đúng quy cách, kèm mã quốc gia và dấu thời gian/yêu cầu Quản trị viên CRM sẵn sàng phê duyệt việc kết nối Trình quản lý dữ liệu Google Ads] và trả lời email này để chúng tôi có thể hoàn tất việc liên kết."</li></ul>',
+		},
+		ATTEMPT_CONTACT: {
+			title: "Chúng tôi không thể liên hệ<br>với bạn theo lịch hẹn",
+			icon: "IN_Not_Reachable_ts_in_nrch.png",
+			body: [
+				"Xin chào {adv},",
+				"Hôm nay, Nhóm thẻ Google đã đợi bạn trong phòng họp video trên <strong>Google Meet</strong> theo lịch hẹn và <strong>cũng đã cố gắng gọi điện cho bạn nhiều lần</strong> về việc thiết lập <strong>{tag}</strong> cho <strong>{url}</strong>, nhưng chúng tôi không thể kết nối với bạn.",
+				"Việc hoàn tất quy trình thiết lập này sẽ giúp bạn đo lường chính xác khách hàng tiềm năng và doanh số, nhờ đó, các chiến dịch của bạn có thể tối ưu hoá cho những khách hàng có giá trị nhất đối với công việc kinh doanh của bạn.",
+				'<strong>Cách kết nối với chúng tôi:</strong><ul style="margin: 8px 0 0; padding-left: 20px;"><li style="margin-bottom: 8px;"><strong>Chúng tôi sẽ sớm gọi lại cho bạn: </strong>Nếu vẫn trong khung giờ hẹn, chuyên gia của chúng tôi sẽ cố gắng liên hệ với bạn thêm một lần nữa theo số điện thoại trong hồ sơ (nếu bạn đã cung cấp) và trong phòng họp trên Google Meet theo lời mời trên lịch.</li><li style="margin-bottom: 8px;"><strong>Bạn cần lên lịch lại vào thời điểm khác? </strong>Bạn chỉ cần trả lời trực tiếp email này và cho biết <strong>2 đến 3 ngày/giờ</strong> (bao gồm cả múi giờ của bạn) phù hợp nhất với bạn khi sử dụng <strong>máy tính để bàn hoặc máy tính xách tay</strong>. Chúng tôi sẽ cố gắng hết sức để đặt lịch hẹn với một chuyên gia vào một trong những khung giờ bạn muốn.</li><li><strong>Trước cuộc gọi tiếp theo: </strong>Vui lòng đảm bảo rằng người quản lý trang web của bạn (có quyền chỉnh sửa trang web và <strong>Trình quản lý thẻ của Google</strong>, nếu bạn sử dụng công cụ này) và người có <strong>quyền Quản trị đối với tài khoản Google Ads của bạn</strong> có thể tham gia phiên hỗ trợ.</li></ul>',
+				"Xin cảm ơn!",
+			],
+			footer:
+				"<em>Mã tham chiếu: {caseId} (Vui lòng không xoá Mã tham chiếu để chúng tôi có thể trả lời bạn nhanh hơn.)</em>",
+		},
+	};
 	const NOTE_FONT = { family: "'Google Sans', sans-serif", size: "11pt" };
 	const COL = { label: "40%", value: "60%" }; // note table column widths: change here only
 	const PANEL_CSS = `
@@ -633,6 +711,68 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				note: $(".cs-note-input", card)?.value.trim() || "",
 			};
 		});
+
+	const CASE_ID_RE = /\b(\d-\d{10,})\b/;
+	const scrapeCaseId = () => {
+		const sources = [
+			location.href,
+			visibleOr('[data-infocase="case_id"]')?.textContent,
+			visibleOr('[data-infocase="caseId"]')?.textContent,
+			document.title,
+			visibleOr(".above-section")?.innerText,
+		];
+		for (const src of sources) {
+			const m = src && CASE_ID_RE.exec(src);
+			if (m) return m[1];
+		}
+		return "";
+	};
+
+	const scrapeOverviewField = (labelRe, infoKeys = []) => {
+		for (const k of infoKeys) {
+			const node = visibleOr(`[data-infocase="${k}"]`);
+			const val = (node?.value ?? node?.textContent ?? "").trim();
+			if (val && val !== "NA") return val;
+		}
+		for (const label of visibleOrAll(".form-label").filter((l) =>
+			labelRe.test(l.textContent.trim()),
+		)) {
+			const labelText = label.textContent.trim();
+			const candidates = label.parentElement
+				? $$(
+						'sanitized-content, [debug-id="html-value"], .form-value, input, textarea',
+						label.parentElement,
+					)
+				: [];
+			const sib = label.nextElementSibling;
+			if (sib && !sib.classList.contains("form-label"))
+				candidates.push(sib);
+			for (const node of candidates) {
+				const val = (node?.value ?? node?.textContent ?? "").trim();
+				if (val && val !== "NA" && val !== labelText) return val;
+			}
+		}
+		return "";
+	};
+
+	const scrapeAdvertiserName = () =>
+		scrapeOverviewField(/^(Advertiser|Customer|Contact)(\s*Name)?$/i, [
+			"advertiser_name",
+			"customer_name",
+			"contact_name",
+		]);
+
+	const scrapeCompanyName = () =>
+		scrapeOverviewField(
+			/^(Company|Account|Business|Organization)(\s*Name)?$/i,
+			["company_name", "account_name", "company"],
+		);
+
+	const scrapeWebsiteUrl = () =>
+		scrapeOverviewField(
+			/^(Website|Company\s*URL|URL|Domain|Site)(\s*URL)?$/i,
+			["website", "website_url", "company_url", "url"],
+		);
 
 	// === 5. Note builder ===
 	const TD_STYLE =
@@ -1367,8 +1507,30 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			openTaskPicker(target);
 			return;
 		}
+		const emailFieldEl = raw?.closest?.(`${SEL.EMAIL_BODY} span.field`);
+		if (emailFieldEl && emailFieldEl.isContentEditable) {
+			const r = document.createRange();
+			r.selectNodeContents(emailFieldEl);
+			const sel = window.getSelection();
+			sel?.removeAllRanges();
+			sel?.addRange(r);
+			return;
+		}
 		if (clearNaAtNode(raw)) e.stopPropagation();
 	};
+
+	const getSignatureName = () => {
+		let sigName = localStorage.getItem(SIG_KEY);
+		if (!sigName)
+			localStorage.setItem(
+				SIG_KEY,
+				(sigName = prompt("Enter your name:") || "Agent"),
+			);
+		return sigName;
+	};
+
+	const buildSignatureHTML = () =>
+		`<table class="qm-sig" style="width:348px;padding:0 30px;" data-sig-injected="true"><tbody><tr align="left"><td style="width:52px;vertical-align:top;"><img src="https://cdn-icons-png.flaticon.com/512/300/300221.png" width="52" height="52" style="display:block;border-radius:10px;"></td><td style="width:12px;"></td><td style="vertical-align:middle;"><p style="font-size:13px;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display',sans-serif;margin:0;line-height:1.4;color:#1D1D1F;"><strong style="font-size:105%;color:#1D1D1F;">${esc(getSignatureName())}</strong><br><span style="color:#86868B;">Technical Solutions Team</span><br><span style="color:#86868B;font-weight:500;">TDCX, on behalf of Google</span></p></td></tr></tbody></table>`;
 
 	const insertSignature = () => {
 		const sel = window.getSelection();
@@ -1385,14 +1547,124 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		while (editorRoot.parentElement?.isContentEditable)
 			editorRoot = editorRoot.parentElement;
 		$$(".qm-sig", editorRoot).forEach((n) => n.remove());
-		let sigName = localStorage.getItem(SIG_KEY);
-		if (!sigName)
-			localStorage.setItem(
-				SIG_KEY,
-				(sigName = prompt("Enter your name:") || "Agent"),
+		document.execCommand("insertHTML", false, toSafeHTML(buildSignatureHTML()));
+	};
+
+	const emailField = (val, placeholder) =>
+		val
+			? `<span class="replaced">${esc(val)}</span>`
+			: `<span class="field">${esc(placeholder)}</span>`;
+
+	const EMAIL_BODY_WRAP_STYLE = "width: 94%; padding: 3% 3% 0px; max-width: 100%;";
+	const wrapEmailBody = (innerHTML) =>
+		`<div id="email-body-content" style="${EMAIL_BODY_WRAP_STYLE}">${innerHTML}</div>`;
+
+	const EMAIL_FONT = "font-family: Roboto, Arial, sans-serif; color: rgb(60, 64, 67);";
+	const EMAIL_TEXT_STYLE = `font-size: 16px; line-height: 26px; ${EMAIL_FONT}`;
+
+	const buildEmailInnerHTML = (
+		tpl,
+		{
+			advertiserName,
+			caseId,
+			companyName,
+			websiteUrl,
+			daysOffset,
+			tagName,
+			signatureHTML,
+		},
+	) => {
+		const tokens = {
+			adv: emailField(advertiserName, "{Tên khách hàng}"),
+			caseId: emailField(caseId, "{Case ID}"),
+			company: emailField(companyName, "{Tên công ty}"),
+			url: emailField(websiteUrl, "{Website URL}"),
+			days: emailField(
+				daysOffset > 0 ? `${daysOffset} ngày làm việc` : "",
+				"{XX days}",
+			),
+			tag: emailField(
+				tagName && tagName !== "NA" ? tagName : "Ads Conversion Tracking",
+				"Ads Conversion Tracking",
+			),
+		};
+		const fill = (s) =>
+			s.replace(/\{(adv|caseId|company|days|tag|url)\}/g, (_, k) => tokens[k]);
+		const iconUrl = /^https?:\/\//i.test(tpl.icon)
+			? tpl.icon
+			: `${EMAIL_ICON_BASE}${tpl.icon}`;
+		const bodyRows = tpl.body
+			.map((p, i) => {
+				const pad = i < tpl.body.length - 1 ? " padding-bottom: 18px;" : "";
+				return `<tr><td align="left" style="${EMAIL_TEXT_STYLE}${pad}">${fill(p)}</td></tr>`;
+			})
+			.join("");
+		const headerHTML = `<table border="0" cellpadding="0" cellspacing="0" role="presentation" width="100%"><tbody><tr><td align="left" height="150" style="font-size: 28px; line-height: 36px; ${EMAIL_FONT} padding: 30px 0px 30px 30px;" valign="middle" width="100%">${fill(tpl.title)}</td><td align="right" height="150" style="padding: 0 30px 0 10px;" valign="middle" width="130"><img alt="" border="0" src="${esc(iconUrl)}" style="display: block;min-width:100px;" width="100"></td></tr></tbody></table>`;
+		const contentHTML = `<table border="0" cellpadding="0" cellspacing="0" role="presentation" width="100%"><tbody><tr><td align="center" style="padding: 0px 40px 30px 30px;" valign="top"><table border="0" cellpadding="0" cellspacing="0" role="presentation" width="100%"><tbody>${bodyRows}</tbody></table></td></tr></tbody></table>`;
+		const footerHTML = tpl.footer
+			? `<table border="0" cellpadding="0" cellspacing="0" role="presentation" width="100%"><tbody><tr><td align="left" style="padding: 10px 30px 30px; line-height: 22px; ${EMAIL_FONT}" valign="top">${fill(tpl.footer)}</td></tr></tbody></table>`
+			: "";
+		const afterFooterHTML = tpl.afterFooter
+			? `<table border="0" cellpadding="0" cellspacing="0" role="presentation" width="100%"><tbody><tr><td align="left" style="padding: 0px 30px 20px; ${EMAIL_TEXT_STYLE}" valign="top">${fill(tpl.afterFooter)}</td></tr></tbody></table>`
+			: "";
+		return `<div id="email-body-content-top" style="width:100%"><div id="email-body-content-top-content" dir="auto">${headerHTML}${contentHTML}${signatureHTML}<p dir="auto"></p>${footerHTML}${afterFooterHTML}</div></div>`;
+	};
+
+	const createSubStatusEmail = async (templateKey, ctx) => {
+		const tpl = EMAIL_TEMPLATES[templateKey];
+		if (!tpl) return false;
+		let targetBody = $$(SEL.EMAIL_BODY).find(isVisible) || null;
+		if (!targetBody) {
+			const createBtn = visibleOr(SEL.CREATE_EMAIL);
+			if (createBtn) await clickWait(createBtn, 300);
+			await waitFor(
+				() =>
+					$$(SEL.EMAIL_BODY).find(isVisible) ||
+					$$(SEL.EMAIL_EDITOR).find(isVisible),
+				5000,
+			).catch(() => null);
+			targetBody = $$(SEL.EMAIL_BODY).find(isVisible) || null;
+		}
+		const editor = targetBody
+			? null
+			: $$(SEL.EMAIL_EDITOR).find(isVisible) || null;
+		if (!targetBody && !editor) {
+			console.warn(
+				"CaseConnect: email composer / #email-body-content not found",
 			);
-		const html = `<table class="qm-sig" style="width:348px;padding:0 30px;" data-sig-injected="true"><tbody><tr align="left"><td style="width:52px;vertical-align:top;"><img src="https://cdn-icons-png.flaticon.com/512/300/300221.png" width="52" height="52" style="display:block;border-radius:10px;"></td><td style="width:12px;"></td><td style="vertical-align:middle;"><p style="font-size:13px;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display',sans-serif;margin:0;line-height:1.4;color:#1D1D1F;"><strong style="font-size:105%;color:#1D1D1F;">${esc(sigName)}</strong><br><span style="color:#86868B;">Technical Solutions Team</span><br><span style="color:#86868B;font-weight:500;">TDCX, on behalf of Google</span></p></td></tr></tbody></table>`;
-		document.execCommand("insertHTML", false, toSafeHTML(html));
+			return false;
+		}
+		const innerHTML = buildEmailInnerHTML(tpl, {
+			...ctx,
+			signatureHTML: buildSignatureHTML(),
+		});
+		const fullHTML = wrapEmailBody(innerHTML);
+		if (targetBody) {
+			const isEditableRoot =
+				targetBody.getAttribute("contenteditable") === "true" ||
+				(targetBody.isContentEditable &&
+					!targetBody.parentElement?.isContentEditable);
+			if (isEditableRoot) {
+				targetBody.style.cssText = EMAIL_BODY_WRAP_STYLE;
+				targetBody.innerHTML = toSafeHTML(innerHTML);
+				fire(targetBody, "beforeinput", "input", "change");
+			} else {
+				const editorRoot =
+					targetBody.closest('[contenteditable="true"]') ||
+					targetBody.parentElement;
+				const parent = targetBody.parentElement;
+				targetBody.outerHTML = toSafeHTML(fullHTML);
+				const nextBody = parent
+					? $(SEL.EMAIL_BODY, parent)
+					: $$(SEL.EMAIL_BODY).find(isVisible);
+				fire(editorRoot || nextBody, "beforeinput", "input", "change");
+			}
+			return true;
+		}
+		$$(SEL.EMAIL_BODY, editor).forEach((n) => n.remove());
+		editor.insertAdjacentHTML("beforeend", toSafeHTML(fullHTML));
+		fire(editor, "beforeinput", "input", "change");
+		return true;
 	};
 
 	// === 8. Follow-up workflow ===
@@ -1500,6 +1772,10 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 			await clickWait(visibleOr('[aria-label="Overview"]'), 300);
 			const overviewTasks = scrapeDomTasks();
+			const caseId = scrapeCaseId();
+			const advertiserName = scrapeAdvertiserName();
+			const companyName = scrapeCompanyName();
+			const websiteUrl = scrapeWebsiteUrl();
 			const daysOffset = parseInt($("#qm-flup-in")?.value, 10) || 0;
 
 			const apptEl = visibleOr(SEL.APPT);
@@ -1534,6 +1810,24 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				screenshots,
 			});
 			await insertNote(html, true);
+			const finalDomTasks = overviewTasks || scrapeDomTasks();
+			const resolvedCfg = resolveTemplate(templateKey, finalDomTasks, isAppt5DaysBefore());
+			const finalTaskVal = finalDomTasks || resolvedCfg?.taskTypes || "NA";
+			const emailTagName = tagsForTasks(finalTaskVal);
+			if (EMAIL_TEMPLATES[templateKey]) {
+				try {
+					await createSubStatusEmail(templateKey, {
+						caseId: caseId || scrapeCaseId(),
+						advertiserName,
+						companyName,
+						websiteUrl,
+						daysOffset,
+						tagName: emailTagName,
+					});
+				} catch (emailErr) {
+					console.warn("CaseConnect: auto-create email failed", emailErr);
+				}
+			}
 		} catch (err) {
 			console.error("Follow up script failed", err);
 		} finally {
