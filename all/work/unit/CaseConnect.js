@@ -488,6 +488,18 @@
 		footer:
 			"<em>Mã tham chiếu: {caseId} (Vui lòng giữ mã này trong thư trả lời để chúng tôi có thể hỗ trợ bạn nhanh hơn.)</em>",
 	};
+	const AWAITING_VALIDATION_EMAIL = {
+		title: "Trường hợp của bạn đã được cập nhật trạng thái",
+		icon: "NI_Awaiting_Validation_ts_ni_av.png",
+		body: [
+			"{adv} thân mến!",
+			"Cảm ơn bạn đã kết nối với Nhóm giải pháp kỹ thuật về <strong>{tag}</strong> cho {url}. Chúng tôi đã hoàn tất việc triển khai và đang theo dõi yêu cầu của bạn để đảm bảo mọi thứ đang hoạt động như mong đợi.",
+			'<strong>Bạn có thể xem trạng thái yêu cầu của bạn dưới đây:</strong><ul style="margin: 8px 0 0; padding-left: 20px;"><li style="margin-bottom: 8px;"><span class="field">{Requested Task Type}</span> – <span class="field">{Status}</span> – <span class="field">{Reason (if applicable)}</span></li><li style="margin-bottom: 8px;"><span class="field">{Requested Task Type}</span> – <span class="field">{Status}</span> – <span class="field">{Reason (if applicable)}</span></li><li><span class="field">{Requested Task Type}</span> – <span class="field">{Status}</span> – <span class="field">{Reason (if applicable)}</span></li></ul>',
+			"Chúng tôi sẽ coi lượt cài đặt là hoàn tất sau khi lượt hiển thị và lượt chuyển đổi nhận được như mong đợi. Nếu gặp phải bất kỳ vấn đề nào về việc này, chúng tôi chắc chắn sẽ điều tra các vấn đề và liên hệ với bạn (nếu cần).",
+		],
+		afterFooter:
+			'<div style="background: #f8f9f9; padding: 30px;"><p style="margin: 0 0 18px;">Trong thời gian chờ đợi, bạn có thể tìm hiểu thêm về cách Triển khai thẻ và nguồn cấp dữ liệu mua sắm thông qua các đường liên kết hữu ích sau.</p><p style="margin: 0 0 6px; font-weight: 700; color: #3c4043;">Nguồn tham khảo liên quan đến thẻ</p><ul style="margin: 0 0 18px; padding-left: 20px; line-height: 30px;"><li><a href="https://developers.google.com/gtagjs" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Dịch vụ hỗ trợ triển khai thẻ</a></li><li><a href="https://www.youtube.com/user/learnwithgoogle/playlists" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Google Ads</a></li><li><a href="https://www.youtube.com/user/googleanalytics" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Google Analytics</a></li></ul><p style="margin: 0 0 6px; font-weight: 700; color: #3c4043;">Nguồn hỗ trợ liên quan đến nguồn cấp dữ liệu Mua sắm</p><ul style="margin: 0; padding-left: 20px; line-height: 30px;"><li><a href="https://www.google.com/retail/" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Google cho Nhà bán lẻ</a></li><li><a href="https://www.google.com/retail/solutions/merchant-center/" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Google Merchant Center</a></li><li><a href="https://support.google.com/merchants/answer/188924?hl=vi" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Thiết lập tài khoản và nguồn cấp dữ liệu</a></li><li><a href="https://support.google.com/merchants/topic/7294606?hl=vi&amp;ref_topic=7294771" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Tối ưu hoá nguồn cấp dữ liệu</a></li><li><a href="https://support.google.com/merchants/answer/9199328?hl=en" style="color: rgb(26, 115, 232); text-decoration: none;" target="_blank" class="ignore-globals">Các nền tảng của Google</a></li></ul></div>',
+	};
 	// Sub-status email copy only; rendered by buildEmailInnerHTML(). Tokens: {adv}, {caseId}, {company}, {days}, {tag}, {url}.
 	const EMAIL_TEMPLATES = {
 		IN_CONSULT: {
@@ -504,6 +516,10 @@
 		"SO - Verified": SO_COMPLETE_EMAIL,
 		"SO - Education Only": SO_CONSULT_EMAIL,
 		"SO - Troubleshooting Only": SO_CONSULT_EMAIL,
+		GA4: AWAITING_VALIDATION_EMAIL,
+		GA4_UPD: AWAITING_VALIDATION_EMAIL,
+		REMARKETING: AWAITING_VALIDATION_EMAIL,
+		EC: AWAITING_VALIDATION_EMAIL,
 		WAITING_INPUT: {
 			title: "Cần thêm thông tin để hoàn tất<br>thiết lập thẻ Google Ads",
 			icon: "NI_In_Consult_ts_ni_ic.png",
@@ -1006,33 +1022,16 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		Boolean(tr.dataset.secHead || tr.cells?.[0]?.colSpan > 1);
 	const isTaskTypesRow = (tr) => /^[✕\s]*Task types:/i.test(cellText(tr, 0));
 
-	const dispatchPointerChain = (startNode, events) => {
+	const isShown = (n) => Boolean(n && (n.offsetParent !== null || isVisible(n)));
+
+	const dispatchMouseChain = (startNode, types) => {
 		for (let n = startNode; n && n !== document.body; n = n.parentElement)
-			for (const [type, bubbles] of events) {
-				const Evt =
-					type.startsWith("pointer") && typeof PointerEvent === "function"
-						? PointerEvent
-						: MouseEvent;
-				n.dispatchEvent(
-					new Evt(type, { bubbles, cancelable: true, view: window }),
-				);
-			}
+			for (const t of types)
+				n.dispatchEvent(new MouseEvent(t, { bubbles: true }));
 	};
 
-	const HOVER_ENTER_EVENTS = [
-		["pointerenter", true],
-		["pointerover", true],
-		["mouseenter", true],
-		["mouseover", true],
-	];
-	const HOVER_LEAVE_EVENTS = [
-		["pointerout", true],
-		["mouseout", true],
-		["pointerleave", true],
-		["mouseleave", true],
-	];
-
 	const getWriteCardFab = () =>
+		$$(SEL.WRITE_CARD_FAB).find(isShown) ||
 		visibleOr(SEL.WRITE_CARD_FAB) ||
 		visibleOr("write-deck material-fab.trigger") ||
 		visibleOr("write-deck material-fab material-icon i")?.closest("material-fab") ||
@@ -1047,19 +1046,40 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		if (!fab) return false;
 		if (isReady()) return true;
 		const startNode = $("material-icon i", fab) || fab;
-		// Stage 1: proven hover loop up to document.body (same as original working insertNote).
-		dispatchPointerChain(startNode, HOVER_ENTER_EVENTS);
-		if (await waitFor(isReady, 800).catch(() => null)) return true;
-		// Stage 2: reset sticky hover state (e.g., right after creating Case Note) and re-hover.
-		dispatchPointerChain(startNode, HOVER_LEAVE_EVENTS);
-		await sleep(100);
-		dispatchPointerChain(startNode, HOVER_ENTER_EVENTS);
-		if (await waitFor(isReady, 800).catch(() => null)) return true;
-		// Stage 3: fallback click trigger only if hover failed to reveal the target button.
+		// Stage 1: exact MouseEvent hover chain proven on live Connect Cases + 350ms settle wait so the speed-dial finishes opening before clicking.
+		dispatchMouseChain(startNode, [
+			"pointerenter",
+			"pointerover",
+			"mouseenter",
+			"mouseover",
+		]);
+		await sleep(350);
+		if (isReady() || (await waitFor(isReady, 1000).catch(() => null)))
+			return true;
+		// Stage 2: leave-reset and re-hover if hover state was stuck from a previous action.
+		dispatchMouseChain(startNode, [
+			"pointerout",
+			"mouseout",
+			"pointerleave",
+			"mouseleave",
+		]);
+		await sleep(150);
+		dispatchMouseChain(startNode, [
+			"pointerenter",
+			"pointerover",
+			"mouseenter",
+			"mouseover",
+		]);
+		await sleep(350);
+		if (isReady() || (await waitFor(isReady, 1000).catch(() => null)))
+			return true;
+		// Stage 3: fallback click trigger only if hover failed to reveal the action button.
 		if (fab.getAttribute("aria-expanded") !== "true") {
 			fab.focus?.();
 			($("material-icon i", fab) || fab).click();
-			if (await waitFor(isReady, 800).catch(() => null)) return true;
+			await sleep(350);
+			if (isReady() || (await waitFor(isReady, 1000).catch(() => null)))
+				return true;
 		}
 		return false;
 	};
@@ -1069,18 +1089,13 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		{ fallbackSel = "", iconRe = null } = {},
 	) => {
 		const fab = getWriteCardFab();
-		const findIn = (root, visibleOnly) => {
-			const pick = (sel) => {
-				const list = $$(sel, root);
-				return visibleOnly
-					? list.find(isVisible)
-					: list.find(isVisible) || list[0];
-			};
+		const findIn = (root) => {
+			const pick = (sel) => $$(sel, root).find(isShown) || null;
 			let hit = pick(actionSel) || (fallbackSel ? pick(fallbackSel) : null);
 			if (!hit && iconRe && root !== document) {
 				const fabs = $$("material-fab, button, [role='button']", root);
 				hit = fabs.find((b) => {
-					if (visibleOnly && !isVisible(b)) return false;
+					if (!isShown(b)) return false;
 					const iconTxt = $("material-icon i, i", b)?.textContent?.trim() || "";
 					const aria = b.getAttribute("aria-label") || "";
 					return iconRe.test(iconTxt) || iconRe.test(aria);
@@ -1090,7 +1105,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		};
 		const findVisible = () => {
 			const pane = getWriteCardPane(fab);
-			return (pane && findIn(pane, true)) || findIn(document, true);
+			return (pane && findIn(pane)) || findIn(document);
 		};
 
 		let btn = findVisible();
@@ -1099,26 +1114,19 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			btn = findVisible() || (await waitFor(findVisible, 700).catch(() => null));
 		}
 		if (!btn) {
-			const pane = getWriteCardPane(fab);
-			btn = (pane && findIn(pane, false)) || findIn(document, false);
-		}
-		if (!btn) {
 			console.warn("CaseConnect: write-card action not found:", actionSel, {
 				hasFab: Boolean(fab),
 				expanded: fab?.getAttribute("aria-expanded"),
 				owns: fab?.getAttribute("aria-owns"),
-				fabs: $$("material-fab").map((f) => f.getAttribute("aria-label")),
+				fabs: $$("material-fab").map((f) => ({
+					aria: f.getAttribute("aria-label"),
+					vis: isShown(f),
+				})),
 			});
 			return false;
 		}
-		const clickTarget =
-			$("material-fab material-icon i, material-icon i, material-fab, button", btn) ||
-			btn;
-		await clickWait(clickTarget, 350);
-		if (fab) {
-			const startNode = $("material-icon i", fab) || fab;
-			dispatchPointerChain(startNode, HOVER_LEAVE_EVENTS);
-		}
+		const clickTarget = $("material-icon i, i", btn) || btn;
+		await clickWait(clickTarget, 400);
 		return true;
 	};
 
@@ -1732,29 +1740,32 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	const getVisibleEmailBody = () =>
 		$$(SEL.EMAIL_BODY).find(
 			(n) =>
-				isVisible(n) &&
+				isShown(n) &&
 				!isReadOnlyLogNode(n) &&
 				(n.isContentEditable || Boolean(n.closest('[contenteditable="true"]'))),
 		) || null;
 	const getVisibleEmailEditor = () =>
 		$$(SEL.EMAIL_EDITOR).find(
-			(n) => isVisible(n) && !isReadOnlyLogNode(n) && n.isContentEditable,
+			(n) => isShown(n) && !isReadOnlyLogNode(n) && n.isContentEditable,
 		) || null;
 
 	const createSubStatusEmail = async (templateKey, ctx) => {
 		const tpl = EMAIL_TEMPLATES[templateKey];
 		if (!tpl) return false;
 		let targetBody = getVisibleEmailBody();
-		if (!targetBody) {
-			await clickWriteCardAction(SEL.CREATE_EMAIL, {
-				fallbackSel: '[aria-label*="new email" i], [aria-label*="email" i] material-fab',
+		for (let attempt = 0; attempt < 2 && !targetBody; attempt++) {
+			if (attempt > 0) await sleep(400);
+			const clicked = await clickWriteCardAction(SEL.CREATE_EMAIL, {
+				fallbackSel: '[aria-label*="new email" i]',
 				iconRe: /^(email|mail|mail_outline|drafts)$|new\s*email/i,
 			});
+			if (!clicked) continue;
 			await waitFor(
 				() => getVisibleEmailBody() || getVisibleEmailEditor(),
-				5000,
+				attempt === 0 ? 2500 : 3500,
 			).catch(() => null);
 			targetBody = getVisibleEmailBody();
+			if (!targetBody && getVisibleEmailEditor()) break;
 		}
 		const editor = targetBody ? null : getVisibleEmailEditor();
 		if (!targetBody && !editor) {
@@ -1945,7 +1956,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			const emailTagName = tagsForTasks(finalTaskVal);
 			if (EMAIL_TEMPLATES[templateKey]) {
 				try {
-					await sleep(250);
+					await sleep(500);
 					await createSubStatusEmail(templateKey, {
 						caseId: caseId || scrapeCaseId(),
 						advertiserName,
