@@ -188,6 +188,8 @@
 		IS_NEW: ".isnew", // un-crawled case: clicking it crawls data and renders the info fields
 		REFRESH_SNIPS: '[data-tab-id="case-snipit"]',
 		SHOT_CARD: ".cs-img-card[data-id]",
+		WRITE_CARD_FAB: '[aria-label="Create a write card"]',
+		CREATE_NOTE: '[aria-label="Create new case note"]',
 		CREATE_EMAIL: '[aria-label="Create new email"]',
 		EMAIL_BODY: "#email-body-content",
 		EMAIL_EDITOR:
@@ -999,19 +1001,53 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		Boolean(tr.dataset.secHead || tr.cells?.[0]?.colSpan > 1);
 	const isTaskTypesRow = (tr) => /^[✕\s]*Task types:/i.test(cellText(tr, 0));
 
+	const hoverWriteCardFab = () => {
+		const fab =
+			visibleOr(SEL.WRITE_CARD_FAB) ||
+			visibleOr("write-deck material-fab material-icon i");
+		if (!fab) return false;
+		const startNode = $("material-icon i", fab) || fab;
+		for (let n = startNode; n && n !== document.body; n = n.parentElement)
+			for (const t of [
+				"pointerenter",
+				"pointerover",
+				"mouseenter",
+				"mouseover",
+			]) {
+				const Evt =
+					t.startsWith("pointer") && typeof PointerEvent === "function"
+						? PointerEvent
+						: MouseEvent;
+				n.dispatchEvent(new Evt(t, { bubbles: true }));
+			}
+		return true;
+	};
+
+	const clickWriteCardAction = async (actionSel, fallbackSel = "") => {
+		const findVisible = () =>
+			$$(actionSel).find(isVisible) ||
+			(fallbackSel ? $$(fallbackSel).find(isVisible) : null);
+		let btn = findVisible();
+		if (!btn) {
+			if (hoverWriteCardFab()) {
+				await sleep(150);
+				btn = await waitFor(findVisible, 1500).catch(() => null);
+			}
+		}
+		btn ||=
+			visibleOr(actionSel) || (fallbackSel ? visibleOr(fallbackSel) : null);
+		if (!btn) return false;
+		await clickWait(btn, 300);
+		return true;
+	};
+
 	const insertNote = async (templateHTML, replaceExisting) => {
 		let caseNote = getVisibleCaseNote();
 		if (!caseNote) {
-			// The "new note" FAB only shows after hover events reach its ancestors.
-			for (
-				let n = visibleOr("write-deck material-fab material-icon i");
-				n && n !== document.body;
-				n = n.parentElement
-			)
-				for (const t of ["pointerenter", "mouseenter", "mouseover"])
-					n.dispatchEvent(new MouseEvent(t, { bubbles: true }));
-			await sleep(150);
-			visibleOr("div:nth-child(4) > material-fab i")?.click();
+			await clickWriteCardAction(
+				SEL.CREATE_NOTE,
+				"div:nth-child(4) > material-fab i",
+			);
 			caseNote = await waitFor(getVisibleCaseNote, 2000).catch(
 				() => null,
 			);
@@ -1615,8 +1651,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		if (!tpl) return false;
 		let targetBody = $$(SEL.EMAIL_BODY).find(isVisible) || null;
 		if (!targetBody) {
-			const createBtn = visibleOr(SEL.CREATE_EMAIL);
-			if (createBtn) await clickWait(createBtn, 300);
+			await clickWriteCardAction(SEL.CREATE_EMAIL);
 			await waitFor(
 				() =>
 					$$(SEL.EMAIL_BODY).find(isVisible) ||
