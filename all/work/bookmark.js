@@ -6,9 +6,19 @@
      * ============================================================ */
     const DASH_HOSTS = new Set(["casemon2.corp.google.com"]);
     const isDashHost = DASH_HOSTS.has(location.hostname.toLowerCase());
+    const SCREENSHOT_HOSTS = new Set(["screenshot.corp.google.com"]);
+    const isScreenshotHost = SCREENSHOT_HOSTS.has(
+        location.hostname.toLowerCase(),
+    );
 
     const G = (window.__OMNITOOL__ ||= {});
-    if (!isDashHost && G.loadingAt && Date.now() - G.loadingAt < 10000) return;
+    if (
+        !isDashHost &&
+        !isScreenshotHost &&
+        G.loadingAt &&
+        Date.now() - G.loadingAt < 10000
+    )
+        return;
 
     try {
         G.teardown?.();
@@ -608,6 +618,19 @@
     };
 
     /* ============================================================
+     * MODULE 3: SCREENSHOT DOWNLOADER (original bytes redirect)
+     * ============================================================ */
+    const initScreenshotDownload = () => {
+        const id = location.pathname.split("/").filter(Boolean)[0];
+        if (!id)
+            return console.warn(
+                "Screenshot: no image ID found in URL pathname.",
+            );
+
+        location.href = `https://screenshot.usercontent.corp.google.com/download/v1/images/${encodeURIComponent(id)}:download?alt=media&contentDispositionAttachment=true&originalBytes=true`;
+    };
+
+    /* ============================================================
      * BOOT: route by hostname
      * ============================================================ */
     const safeRun = (name, fn) => {
@@ -627,6 +650,8 @@
                   { once: true },
               )
             : safeRun("dash", initDash);
+    } else if (isScreenshotHost) {
+        safeRun("screenshot", initScreenshotDownload);
     } else {
         safeRun("loader", initLoader);
     }
