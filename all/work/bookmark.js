@@ -563,15 +563,258 @@
             );
         };
 
-        $("#omnitool-loader-status")?.remove();
-        const statusEl = document.createElement("div");
-        statusEl.id = "omnitool-loader-status";
-        statusEl.setAttribute("role", "status");
-        statusEl.setAttribute("aria-live", "polite");
-        statusEl.style.cssText =
-            "position:fixed;bottom:20px;left:20px;z-index:2147483647;padding:2px 0;color:#1F2937;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:12px;font-weight:600;text-shadow:0 1px 3px rgba(255,255,255,0.95),0 0 6px rgba(255,255,255,0.9);pointer-events:none;user-select:none;";
-        statusEl.textContent = "Loading Omnitool...";
-        (document.body || document.documentElement).appendChild(statusEl);
+        const createLoaderUI = () => {
+            $("#omnitool-loader-status")?.remove();
+            const SVG_NS = "http://www.w3.org/2000/svg";
+            const anims = [];
+            const runAnim = (node, frames, opts) => {
+                if (typeof node?.animate !== "function") return null;
+                try {
+                    const a = node.animate(frames, opts);
+                    anims.push(a);
+                    return a;
+                } catch {
+                    return null;
+                }
+            };
+            const stopAnims = () => {
+                while (anims.length) {
+                    try {
+                        anims.pop().cancel();
+                    } catch {}
+                }
+            };
+            const svgEl = (tag, attrs = {}, parent) => {
+                const n = document.createElementNS(SVG_NS, tag);
+                for (const [k, v] of Object.entries(attrs))
+                    n.setAttribute(k, String(v));
+                parent?.appendChild(n);
+                return n;
+            };
+
+            const root = document.createElement("div");
+            root.id = "omnitool-loader-status";
+            root.setAttribute("role", "status");
+            root.setAttribute("aria-live", "polite");
+            root.setAttribute("aria-label", "Loading Omnitool");
+            root.style.cssText =
+                "all:initial;position:fixed;bottom:20px;left:20px;z-index:2147483647;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%;background-color:rgba(255,255,255,0.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(15,23,42,0.1);box-shadow:0 4px 12px rgba(15,23,42,0.12),0 1px 2px rgba(15,23,42,0.06);pointer-events:none;user-select:none;transition:background-color 180ms ease,border-color 180ms ease,box-shadow 180ms ease;";
+
+            const svg = svgEl(
+                "svg",
+                {
+                    width: 24,
+                    height: 24,
+                    viewBox: "0 0 28 28",
+                    "aria-hidden": "true",
+                },
+                root,
+            );
+            svg.style.cssText =
+                "display:block;width:24px;height:24px;min-width:24px;min-height:24px;overflow:visible;";
+
+            const spinGroup = svgEl("g", {}, svg);
+            spinGroup.style.transition = "opacity 160ms ease";
+
+            // Subtle hairline track
+            svgEl(
+                "circle",
+                {
+                    cx: 14,
+                    cy: 14,
+                    r: 10,
+                    fill: "none",
+                    stroke: "rgba(24,24,27,0.09)",
+                    "stroke-width": 1.8,
+                },
+                spinGroup,
+            );
+
+            // Outer elastic sweeping arc (clockwise, circumference 2*pi*10 ≈ 62.83)
+            const outerWrap = svgEl("g", {}, spinGroup);
+            outerWrap.style.transformOrigin = "14px 14px";
+            outerWrap.style.transformBox = "view-box";
+            const outerArc = svgEl(
+                "circle",
+                {
+                    cx: 14,
+                    cy: 14,
+                    r: 10,
+                    fill: "none",
+                    stroke: "#18181B",
+                    "stroke-width": 2.2,
+                    "stroke-linecap": "round",
+                    "stroke-dasharray": "22 41",
+                    "stroke-dashoffset": 0,
+                },
+                outerWrap,
+            );
+
+            // Inner counter-rotating symmetrical dual-arc reticle (r=5.4, circumference ≈ 33.93)
+            const innerWrap = svgEl("g", {}, spinGroup);
+            innerWrap.style.transformOrigin = "14px 14px";
+            innerWrap.style.transformBox = "view-box";
+            svgEl(
+                "circle",
+                {
+                    cx: 14,
+                    cy: 14,
+                    r: 5.4,
+                    fill: "none",
+                    stroke: "#71717A",
+                    "stroke-width": 1.65,
+                    "stroke-linecap": "round",
+                    "stroke-dasharray": "7.5 9.46",
+                },
+                innerWrap,
+            );
+
+            // Center anchor dot
+            svgEl(
+                "circle",
+                { cx: 14, cy: 14, r: 1.35, fill: "#18181B" },
+                spinGroup,
+            );
+
+            // Timeout warning icon (hidden until 12s timeout)
+            const warnGroup = svgEl("g", { opacity: 0 }, svg);
+            warnGroup.style.transformOrigin = "14px 14px";
+            warnGroup.style.transformBox = "view-box";
+            warnGroup.style.opacity = "0";
+            svgEl(
+                "circle",
+                {
+                    cx: 14,
+                    cy: 14,
+                    r: 9.5,
+                    fill: "rgba(217,119,6,0.1)",
+                    stroke: "#D97706",
+                    "stroke-width": 1.8,
+                },
+                warnGroup,
+            );
+            svgEl(
+                "line",
+                {
+                    x1: 14,
+                    y1: 9.2,
+                    x2: 14,
+                    y2: 14.8,
+                    stroke: "#B45309",
+                    "stroke-width": 2,
+                    "stroke-linecap": "round",
+                },
+                warnGroup,
+            );
+            svgEl(
+                "circle",
+                { cx: 14, cy: 18.2, r: 1.15, fill: "#B45309" },
+                warnGroup,
+            );
+
+            (document.body || document.documentElement).appendChild(root);
+
+            runAnim(
+                root,
+                [
+                    { opacity: 0, transform: "translateY(8px) scale(0.9)" },
+                    { opacity: 1, transform: "translateY(0) scale(1)" },
+                ],
+                { duration: 200, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+            );
+            runAnim(
+                outerWrap,
+                [
+                    { transform: "rotate(-90deg)" },
+                    { transform: "rotate(270deg)" },
+                ],
+                { duration: 1800, iterations: Infinity, easing: "linear" },
+            );
+            runAnim(
+                outerArc,
+                [
+                    { strokeDasharray: "6 57", strokeDashoffset: 0 },
+                    {
+                        strokeDasharray: "40 23",
+                        strokeDashoffset: -14,
+                        offset: 0.5,
+                    },
+                    { strokeDasharray: "6 57", strokeDashoffset: -62.83 },
+                ],
+                {
+                    duration: 1350,
+                    iterations: Infinity,
+                    easing: "cubic-bezier(0.4, 0, 0.2, 1)",
+                },
+            );
+            runAnim(
+                innerWrap,
+                [
+                    { transform: "rotate(360deg)" },
+                    { transform: "rotate(0deg)" },
+                ],
+                {
+                    duration: 1500,
+                    iterations: Infinity,
+                    easing: "cubic-bezier(0.45, 0.05, 0.55, 0.95)",
+                },
+            );
+
+            let removing = false;
+            const setTimedOut = () => {
+                if (removing) return;
+                stopAnims();
+                spinGroup.style.opacity = "0";
+                warnGroup.setAttribute("opacity", "1");
+                warnGroup.style.opacity = "1";
+                runAnim(
+                    warnGroup,
+                    [
+                        { opacity: 0, transform: "scale(0.8)" },
+                        { opacity: 1, transform: "scale(1)" },
+                    ],
+                    { duration: 180, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+                );
+                root.setAttribute("aria-label", "Omnitool load timed out");
+                root.style.backgroundColor = "rgba(255,251,235,0.96)";
+                root.style.borderColor = "rgba(217,119,6,0.4)";
+                root.style.boxShadow =
+                    "0 4px 12px rgba(180,83,9,0.16),0 1px 2px rgba(180,83,9,0.08)";
+            };
+
+            const remove = () => {
+                if (removing) return;
+                removing = true;
+                let cleaned = false;
+                const finish = () => {
+                    if (cleaned) return;
+                    cleaned = true;
+                    stopAnims();
+                    root.remove();
+                };
+                if (!root.isConnected || typeof root.animate !== "function")
+                    return finish();
+                const exitAnim = runAnim(
+                    root,
+                    [
+                        { opacity: 1, transform: "translateY(0) scale(1)" },
+                        { opacity: 0, transform: "translateY(4px) scale(0.88)" },
+                    ],
+                    {
+                        duration: 180,
+                        easing: "cubic-bezier(0.4, 0, 1, 1)",
+                        fill: "forwards",
+                    },
+                );
+                if (!exitAnim) return finish();
+                exitAnim.onfinish = finish;
+                setTimeout(finish, 240);
+            };
+
+            return { setTimedOut, remove };
+        };
+
+        const loaderUI = createLoaderUI();
 
         let settled = false;
         let loadTimer = null;
@@ -580,7 +823,7 @@
             settled = true;
             G.loadingAt = 0;
             clearTimeout(loadTimer);
-            statusEl.remove();
+            loaderUI.remove();
         };
 
         const launchFallback = () => {
@@ -597,8 +840,7 @@
         loadTimer = setTimeout(() => {
             if (settled) return;
             G.loadingAt = 0;
-            statusEl.style.color = "#D97706";
-            statusEl.textContent = "! Omnitool load timed out";
+            loaderUI.setTimedOut();
             loadTimer = setTimeout(clearLoader, 2500);
         }, 12000);
         cleanups.push(clearLoader);
