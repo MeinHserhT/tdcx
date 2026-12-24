@@ -2,20 +2,31 @@
 	"use strict";
 
 	// ==========================================
-	// 1. SHARED UTILITIES
+	// 1. GLOBAL LIFECYCLE & TEARDOWN REGISTRY
 	// ==========================================
-	let safePolicy;
+	const G = (window.__OMNITOOL__ ||= {});
+	try {
+		G.teardown?.();
+	} catch (e) {
+		console.warn("Omnitool: previous cleanup failed", e);
+	}
+	const cleanups = [];
+	const onTeardown = (fn) => cleanups.push(fn);
+	G.teardown = () => {
+		while (cleanups.length) {
+			try {
+				cleanups.pop()();
+			} catch (e) {
+				console.warn("Omnitool: cleanup error", e);
+			}
+		}
+	};
 
+	// ==========================================
+	// 2. SHARED UTILITIES
+	// ==========================================
 	const Utils = {
 		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-
-		debounce: (fn, wait) => {
-			let timer;
-			return (...args) => {
-				clearTimeout(timer);
-				timer = setTimeout(() => fn(...args), wait);
-			};
-		},
 
 		pollForCondition: async (predicate, interval = 500, maxAttempts = 10) => {
 			for (let i = 0; i < maxAttempts; i++) {
@@ -28,25 +39,11 @@
 		$: (selector, parent = document) => parent.querySelector(selector),
 		$$: (selector, parent = document) => Array.from(parent.querySelectorAll(selector)),
 
-		toSafeHTML: (str) => {
-			if (!safePolicy) {
-				const tt = window.trustedTypes;
-				safePolicy = tt?.createPolicy
-					? (() => {
-						try { return tt.createPolicy("default", { createHTML: (s) => s }); }
-						catch { return tt.defaultPolicy || { createHTML: (s) => s }; }
-					})()
-					: { createHTML: (s) => s };
-			}
-			return safePolicy.createHTML(str);
-		},
-
-		createEl: (tag, { parent, onClick, style, text, html, className, id, ...props } = {}) => {
+		createEl: (tag, { parent, onClick, style, text, className, id, ...props } = {}) => {
 			const el = document.createElement(tag);
 			if (id) el.id = id;
 			if (className) el.className = className;
 			if (text !== undefined) el.textContent = text;
-			if (html !== undefined) el.innerHTML = Utils.toSafeHTML(html);
 
 			if (style) {
 				typeof style === "string" ? (el.style.cssText = style) : Object.assign(el.style, style);
@@ -63,58 +60,27 @@
 			return el;
 		},
 
-		addStyle: (id, cssText) => {
-			document.getElementById(id)?.remove();
-			const styleEl = document.createElement("style");
-			styleEl.id = id;
-			styleEl.textContent = Utils.toSafeHTML(cssText);
-			document.head.appendChild(styleEl);
-		},
-
 		waitForElement: (selector, timeout = 5000) =>
 			new Promise((resolve, reject) => {
 				const existing = Utils.$(selector);
 				if (existing) return resolve(existing);
 
-				const observer = new MutationObserver((_, obs) => {
+				let timer;
+				const observer = new MutationObserver(() => {
 					const el = Utils.$(selector);
 					if (el) {
-						obs.disconnect();
+						observer.disconnect();
+						clearTimeout(timer);
 						resolve(el);
 					}
 				});
 
-				observer.observe(document.body, { childList: true, subtree: true });
-				setTimeout(() => {
+				timer = setTimeout(() => {
 					observer.disconnect();
 					reject(new Error(`Timeout waiting for: ${selector}`));
 				}, timeout);
+				observer.observe(document.documentElement, { childList: true, subtree: true });
 			}),
-
-		setupCopy: (element, text, successMsg = "✓ Copied!") => {
-			let timer;
-			element.addEventListener("click", async () => {
-				try {
-					await navigator.clipboard.writeText(text);
-					element.dataset.origText = element.dataset.origText || element.textContent;
-					element.textContent = successMsg;
-					element.classList.add("is-copied");
-					clearTimeout(timer);
-					timer = setTimeout(() => {
-						element.textContent = element.dataset.origText;
-						element.classList.remove("is-copied");
-					}, 1500);
-				} catch (err) {
-					console.error("Copy failed", err);
-				}
-			});
-		},
-
-		escapeHtml: (str) =>
-			String(str ?? "").replace(
-				/[&<>"']/g,
-				(ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" })[ch],
-			),
 	};
 	
 	// ==========================================
@@ -170,7 +136,9 @@
 				let selectedStatus = null;
 				let selectedTask = null;
 
+				Utils.$("#qplus-automator-overlay")?.remove();
 				const overlay = Utils.createEl("div", {
+					id: "qplus-automator-overlay",
 					style: "position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.55); z-index: 99999; display: flex; align-items: center; justify-content: center; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif; opacity: 0; transition: opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1);",
 					parent: document.body,
 				});
@@ -180,13 +148,19 @@
 					parent: overlay,
 				});
 
-				Utils.createEl("div", {
+				const header = Utils.createEl("div", {
 					style: "margin-bottom: 2px;",
-					html: `
-						<h3 style="margin: 0; color: #1D1D1F; font-size: 16px; font-weight: 600; letter-spacing: -0.2px;">Task Profile</h3>
-						<div id="step-title" style="color: #86868B; font-size: 12px; font-weight: 500; margin-top: 2px;"></div>
-					`,
 					parent: modal,
+				});
+				Utils.createEl("h3", {
+					style: "margin: 0; color: #1D1D1F; font-size: 16px; font-weight: 600; letter-spacing: -0.2px;",
+					text: "Task Profile",
+					parent: header,
+				});
+				const stepTitle = Utils.createEl("div", {
+					id: "step-title",
+					style: "color: #86868B; font-size: 12px; font-weight: 500; margin-top: 2px;",
+					parent: header,
 				});
 
 				const optionsContainer = Utils.createEl("div", {
@@ -199,18 +173,32 @@
 					parent: modal,
 				});
 
-				requestAnimationFrame(() => {
+				let resolved = false;
+				let closing = false;
+				let closeTimer = null;
+
+				const finish = (result) => {
+					if (resolved) return;
+					resolved = true;
+					clearTimeout(closeTimer);
+					overlay.remove();
+					resolve(result);
+				};
+
+				onTeardown(() => finish(null));
+
+				window.requestAnimationFrame?.(() => {
+					if (closing || resolved) return;
 					overlay.style.opacity = "1";
 					modal.style.transform = "translateY(0) scale(1)";
 				});
 
 				const closeDialog = (result) => {
+					if (closing || resolved) return;
+					closing = true;
 					overlay.style.opacity = "0";
 					modal.style.transform = "translateY(12px) scale(0.96)";
-					setTimeout(() => {
-						overlay.remove();
-						resolve(result);
-					}, 200);
+					closeTimer = setTimeout(() => finish(result), 200);
 				};
 
 				const createBtn = (text, parent, bg, hoverBg, textColor, onClick) => {
@@ -226,7 +214,7 @@
 				};
 
 				const renderStep = (title, items, onSelect, onBack) => {
-					Utils.$("#step-title", modal).innerText = title;
+					stepTitle.textContent = title;
 					optionsContainer.textContent = "";
 					navContainer.textContent = "";
 
@@ -351,26 +339,31 @@
 
 			const targetChoices = Array.isArray(choices) ? choices : [choices];
 			const isCheckbox = Boolean(options.isCheckbox);
+			const seen = new Set();
 			let found = false;
 
 			Utils.$$(QPlusAutomator.SELECTORS.label, context).forEach((el) => {
 				const text = el.textContent.trim().replace(/\s+/g, " ");
 				const isMatch = targetChoices.some((target) => text === target || text.startsWith(target));
+				if (!isMatch) return;
 
-				if (isMatch) {
-					const parent = el.closest(isCheckbox ? QPlusAutomator.SELECTORS.checkboxParent : QPlusAutomator.SELECTORS.radioParent) || el;
-					const input = parent.querySelector(QPlusAutomator.SELECTORS.input) || (el.getAttribute?.("for") ? document.getElementById(el.getAttribute("for")) : null);
+				const parent =
+					el.closest?.(isCheckbox ? QPlusAutomator.SELECTORS.checkboxParent : QPlusAutomator.SELECTORS.radioParent) || el;
+				if (seen.has(parent)) return;
+				seen.add(parent);
 
-					if (!isCheckbox || (input && !input.checked)) {
-						if (parent !== el) parent.click();
-						el.click();
-						if (input) {
-							input.click();
-							input.dispatchEvent(new Event("change", { bubbles: true }));
-							input.dispatchEvent(new Event("input", { bubbles: true }));
-						}
-						found = true;
+				const input =
+					parent.querySelector?.(QPlusAutomator.SELECTORS.input) ||
+					(el.getAttribute?.("for") ? document.getElementById(el.getAttribute("for")) : null);
+
+				if (!isCheckbox || !input?.checked) {
+					const clickTarget = input || (parent !== el ? parent : el);
+					clickTarget.click();
+					if (input) {
+						input.dispatchEvent(new Event("input", { bubbles: true }));
+						input.dispatchEvent(new Event("change", { bubbles: true }));
 					}
+					found = true;
 				}
 			});
 
@@ -378,6 +371,7 @@
 		},
 
 		async run() {
+			window.__TDCX_FEATURE__ = "QPlusAutomator";
 			const options = await QPlusAutomator.promptUser();
 			if (!options) return console.log("🛑 Form automation cancelled by user.");
 
@@ -409,7 +403,7 @@
 					if (target) {
 						target.focus();
 						target.click();
-						target.value = val;
+						if (val) target.value = val;
 						QPlusAutomator.dispatchAngularEvents(target);
 					}
 				});
@@ -427,25 +421,17 @@
 	};
 
 	// ==========================================
-	// 7. ROUTER & INITIALIZATION
+	// 4. BOOTSTRAP
 	// ==========================================
-	const AppRouter = {
-		routes: [
-			{ pattern: "casemon2.corp", run: () => Dash.init() },
-			{ pattern: "cases.connect", run: () => CasesConnect.init() },
-			{ pattern: "adwords.corp", run: () => AdWords.init() },
-			{ pattern: "chrome-extension://", run: () => QPlusAutomator.run() },
-		],
-
-		init() {
-			const target = this.routes.find((r) => window.location.href.includes(r.pattern));
-			target ? target.run() : TagInspector.init();
-		},
+	const start = () => {
+		window.__TDCX_FEATURE__ = "QPlusAutomator";
+		QPlusAutomator.run().catch((err) => console.error("Omnitool error:", err));
 	};
 
-	if (["complete", "interactive"].includes(document.readyState)) {
-		AppRouter.init();
+	if (document.readyState === "loading") {
+		document.addEventListener("DOMContentLoaded", start, { once: true });
+		onTeardown(() => document.removeEventListener("DOMContentLoaded", start));
 	} else {
-		window.addEventListener("DOMContentLoaded", () => AppRouter.init());
+		start();
 	}
 })();

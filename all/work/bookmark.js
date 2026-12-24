@@ -5,12 +5,9 @@
      * SHARED CORE
      * ============================================================ */
     const host = location.hostname.toLowerCase();
-    const DASH_HOSTS = new Set(["casemon2.corp.google.com"]);
-    const isDashHost = DASH_HOSTS.has(host);
-    const ADWORDS_HOSTS = new Set(["adwords.corp.google.com"]);
-    const isAdwordsHost = ADWORDS_HOSTS.has(host);
-    const SCREENSHOT_HOSTS = new Set(["screenshot.corp.google.com"]);
-    const isScreenshotHost = SCREENSHOT_HOSTS.has(host);
+    const isDashHost = host === "casemon2.corp.google.com";
+    const isAdwordsHost = host === "adwords.corp.google.com";
+    const isScreenshotHost = host === "screenshot.corp.google.com";
 
     const G = (window.__OMNITOOL__ ||= {});
     if (
@@ -174,11 +171,11 @@
             0,
         );
     const stateOf = (cell) =>
-        (cell?.innerText.match(/[a-zA-Z\s]+/)?.[0] || "")
+        (cell?.textContent?.match(/[a-zA-Z\s]+/)?.[0] || "")
             .trim()
             .toLowerCase()
             .replace(/\s+/g, "-");
-    const txt = (cell) => cell?.innerText.trim() || "";
+    const txt = (cell) => cell?.textContent?.trim() || "";
 
     const cardHtml = (key, title, extra = "") => {
         const pill = (cls, id, tip, lbl) =>
@@ -308,10 +305,27 @@
             `<img src="${CDN}${id}.png" alt="${esc(alt)}" loading="lazy"${extra} />`;
 
         const renderSection = (agents, suffix) => {
-            const act = agents.filter((a) => a.statusKey === "active").length;
-            const phn = agents.filter(
-                (a) => a.statusKey === "phone" || a.statusKey === "video",
-            ).length;
+            let act = 0;
+            let phn = 0;
+            const groups = [];
+            for (const a of agents) {
+                const onCall =
+                    a.statusKey === "phone" || a.statusKey === "video";
+                if (a.statusKey === "active") act++;
+                else if (onCall) phn++;
+                const isUser = a.ldap === me;
+                const label = isUser
+                    ? "You"
+                    : onCall
+                      ? "On Call"
+                      : a.statusKey.includes("break")
+                        ? a.statusKey.split("-")[0]
+                        : a.displayStatus;
+                if (groups.at(-1)?.label !== label)
+                    groups.push({ label, isUser, rows: [] });
+                groups.at(-1).rows.push(a);
+            }
+
             const tot = agents.length;
             const low = tot > 0 && act / tot < 0.2;
 
@@ -326,21 +340,6 @@
             q(`#cm-health-warn-${suffix}`).style.display = low
                 ? "inline"
                 : "none";
-
-            const groups = [];
-            for (const a of agents) {
-                const isUser = a.ldap === me;
-                const label = isUser
-                    ? "You"
-                    : a.statusKey === "phone" || a.statusKey === "video"
-                      ? "On Call"
-                      : a.statusKey.includes("break")
-                        ? a.statusKey.split("-")[0]
-                        : a.displayStatus;
-                if (groups.at(-1)?.label !== label)
-                    groups.push({ label, isUser, rows: [] });
-                groups.at(-1).rows.push(a);
-            }
 
             const listEl = q(`#cm-list-${suffix}`);
             const structKey = `${full ? 1 : 0}|${groups
@@ -444,7 +443,15 @@
                 const agents = $$("tbody tr", target)
                     .map((row) => {
                         const c = row.querySelectorAll("td");
-                        if (c.length < 10) return null;
+                        if (c.length < 11) return null;
+                        const p = `${txt(c[10])},${txt(c[13])}`;
+                        const pool =
+                            p.includes("3028872") || p.includes("3014937")
+                                ? "LM"
+                                : p.includes("3004773")
+                                  ? "BAU"
+                                  : "";
+                        if (!pool) return null;
                         const s1 = stateOf(c[5]);
                         const s2 = stateOf(c[8]);
                         let displayStatus = txt(c[3]);
@@ -458,21 +465,15 @@
                             .toLowerCase()
                             .replace(/\s+/g, "-")
                             .replace(/[^a-z0-9-]/g, "");
-                        const p = `${txt(c[10])},${txt(c[13])}`;
-                        const pool =
-                            p.includes("3028872") || p.includes("3014937")
-                                ? "LM"
-                                : p.includes("3004773")
-                                  ? "BAU"
-                                  : "";
+                        const rawLast = txt(c[9]);
                         return {
                             img: $("img", row)?.src || "",
                             ldap: txt(c[1]),
                             inState: fmtTime(txt(c[4])),
-                            lastChange: fmtTime(txt(c[9])),
+                            lastChange: fmtTime(rawLast),
                             displayStatus,
                             statusKey,
-                            secs: parseSecs(c[9]?.innerText),
+                            secs: parseSecs(rawLast),
                             pool,
                             s1,
                             s2,
@@ -505,7 +506,6 @@
             timer = setTimeout(update, 150);
         });
         observer.observe(target, {
-            attributes: true,
             childList: true,
             subtree: true,
             characterData: true,
@@ -677,7 +677,7 @@
             );
 
             // Timeout warning icon (hidden until 12s timeout)
-            const warnGroup = svgEl("g", { opacity: 0 }, svg);
+            const warnGroup = svgEl("g", {}, svg);
             warnGroup.style.transformOrigin = "14px 14px";
             warnGroup.style.transformBox = "view-box";
             warnGroup.style.opacity = "0";
@@ -765,7 +765,6 @@
                 if (removing) return;
                 stopAnims();
                 spinGroup.style.opacity = "0";
-                warnGroup.setAttribute("opacity", "1");
                 warnGroup.style.opacity = "1";
                 runAnim(
                     warnGroup,
@@ -818,15 +817,21 @@
 
         let settled = false;
         let loadTimer = null;
+        let loaderScript = null;
         const clearLoader = () => {
             if (settled) return;
             settled = true;
             G.loadingAt = 0;
             clearTimeout(loadTimer);
+            if (loaderScript) {
+                loaderScript.onload = loaderScript.onerror = null;
+                loaderScript = null;
+            }
             loaderUI.remove();
         };
 
         const launchFallback = () => {
+            if (settled) return;
             clearLoader();
             console.warn("TDCX: CSP detected. Opening standalone window.");
             window.open(
@@ -848,10 +853,12 @@
         try {
             $("#omnitool-tdcx-loader")?.remove(); // avoid stacking script tags on re-run
             const s = document.createElement("script");
+            loaderScript = s;
             s.id = "omnitool-tdcx-loader";
             s.src = toSafeURL(rawUrl);
             s.onerror = launchFallback;
             s.onload = () => {
+                if (settled) return;
                 clearLoader();
                 console.log(`TDCX: loaded ${window.__TDCX_FEATURE__ || ""}`);
             };
@@ -1200,7 +1207,9 @@
             return finishLoading("warn", "Conversion list unavailable", 2500);
         }
 
-        const dataMap = new Map(parsed[1].map((item) => [item[1], item]));
+        const dataMap = new Map(
+            parsed[1].map((item) => [String(item[1]), item]),
+        );
         const rawDiag = window.conversions_data?.CONVERSION_DIAGNOSTICS;
         const diagData =
             typeof rawDiag === "string"
@@ -1208,19 +1217,13 @@
                 : rawDiag
                   ? JSON.stringify(rawDiag)
                   : "";
-        const diagCache = new Map();
-        const inDiag = (id) => {
-            if (!id || !diagData) return false;
-            const key = String(id);
-            if (diagCache.has(key)) return diagCache.get(key);
-            const hit =
-                diagData.includes(key) &&
-                new RegExp(
-                    `\\b${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
-                ).test(diagData);
-            diagCache.set(key, hit);
-            return hit;
-        };
+        const diagTokens = diagData
+            ? new Set([
+                  ...(diagData.match(/[A-Za-z0-9_-]+/g) || []),
+                  ...(diagData.match(/\w+/g) || []),
+              ])
+            : null;
+        const inDiag = (id) => Boolean(id && diagTokens?.has(String(id)));
 
         setLoading("Formatting conversion rows...");
         if (expandBtns.length) {
@@ -1253,7 +1256,7 @@
                     $('[essfield="aggregated_conversion_source"]', row);
                 const origSource = sourceCell
                     ? (sourceCell.dataset.origSource ||=
-                          sourceCell.innerText?.trim() || "")
+                          sourceCell.textContent?.trim() || "")
                     : "";
 
                 if (row && !origSource.toLowerCase().includes("web")) {
@@ -1261,7 +1264,7 @@
                     continue;
                 }
                 const rawText = (cell.dataset.originalText ||= (
-                    cell.innerText || ""
+                    cell.textContent || ""
                 ).trim());
                 const num = rawText.match(/\d+/)?.[0];
                 if (num) cell.dataset.originalId = num;
@@ -1323,8 +1326,10 @@
             for (const card of $$(
                 "category-conversions-container-view, conversion-goal-card",
             )) {
-                if (!$(".particle-table-row:not(.aw-hide)", card))
-                    card.style.display = "none";
+                card.classList.toggle(
+                    "aw-hide",
+                    !$(".particle-table-row:not(.aw-hide)", card),
+                );
             }
             finishLoading("done", "Ready", 900);
         } catch (e) {
