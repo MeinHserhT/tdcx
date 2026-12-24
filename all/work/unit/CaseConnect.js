@@ -2176,22 +2176,13 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					fetchQPlusForCase(caseId, { forceLive: true }).catch(() => ({ entry: null, needsGaugeVisit: true })),
 				);
 			}
-			const html = buildNoteTemplateHTML(templateKey, {
-				verifiedTags,
-				domTasks: overviewTasks || scrapeDomTasks(),
-				seIds,
-				screenshots,
-				qplusEntry,
-			});
-			await insertNote(html, true, true);
 			const finalDomTasks = overviewTasks || scrapeDomTasks();
 			const resolvedCfg = resolveTemplate(templateKey, finalDomTasks, isAppt5DaysBefore());
 			const finalTaskVal = finalDomTasks || resolvedCfg?.taskTypes || "NA";
 			const emailTagName = tagsForTasks(finalTaskVal);
 			if (EMAIL_TEMPLATES[templateKey]) {
 				try {
-					await sleep(600);
-					await createSubStatusEmail(templateKey, {
+					const emailCreated = await createSubStatusEmail(templateKey, {
 						caseId: caseId || scrapeCaseId(),
 						advertiserName,
 						companyName,
@@ -2199,8 +2190,17 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 						daysOffset,
 						tagName: emailTagName,
 					});
+					if (emailCreated) await sleep(600);
 				} catch { }
 			}
+			const html = buildNoteTemplateHTML(templateKey, {
+				verifiedTags,
+				domTasks: finalDomTasks,
+				seIds,
+				screenshots,
+				qplusEntry,
+			});
+			await insertNote(html, true, true);
 		} catch (err) {
 			console.error("Follow up script failed", err);
 		} finally {
