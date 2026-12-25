@@ -1940,24 +1940,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	const buildSignatureHTML = () =>
 		`<table class="qm-sig" style="width:348px;padding:0 30px;" data-sig-injected="true"><tbody><tr align="left"><td style="width:52px;vertical-align:top;"><img src="https://cdn-icons-png.flaticon.com/512/300/300221.png" width="52" height="52" style="display:block;border-radius:10px;"></td><td style="width:12px;"></td><td style="vertical-align:middle;"><p style="font-size:13px;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display',sans-serif;margin:0;line-height:1.4;color:#1D1D1F;"><strong style="font-size:105%;color:#1D1D1F;">${esc(getSignatureName())}</strong><br><span style="color:#86868B;">Technical Solutions Team</span><br><span style="color:#86868B;font-weight:500;">TDCX, on behalf of Google</span></p></td></tr></tbody></table>`;
 
-	const insertSignature = () => {
-		const sel = window.getSelection();
-		if (!sel?.rangeCount)
-			return alert(
-				"Please click inside the email body to place your cursor first.",
-			);
-		const startEl = toElement(sel.getRangeAt(0).startContainer);
-		if (!startEl?.isContentEditable)
-			return alert(
-				"Please place your cursor inside the text area where you want the signature.",
-			);
-		let editorRoot = startEl;
-		while (editorRoot.parentElement?.isContentEditable)
-			editorRoot = editorRoot.parentElement;
-		$$(".qm-sig", editorRoot).forEach((n) => n.remove());
-		document.execCommand("insertHTML", false, toSafeHTML(buildSignatureHTML()));
-	};
-
 	const emailField = (val, placeholder) =>
 		val
 			? `<span class="replaced">${esc(val)}</span>`
@@ -2349,15 +2331,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		};
 		document.addEventListener("mousedown", onFlupOutside, true);
 		cleanups.push(() => document.removeEventListener("mousedown", onFlupOutside, true));
-		const signBtn = el("button", {
-			text: "sign",
-			title: "Insert Signature at Cursor",
-			className: "qm-btn",
-			style: "background-color:#CED4DA;color:#343A40;",
-			parent: panel,
-			onmousedown: (e) => e.preventDefault(), // keep the editor caret
-			onClick: insertSignature,
-		});
 
 		let autoBusy = false;
 		const autoInsertTick = async () => {
@@ -2415,7 +2388,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 		const syncOwnerUI = () => {
 			const isOwner = getLdap() === OWNER_LDAP;
-			for (const b of [autoBtn, flupItemBtn, signBtn])
+			for (const b of [autoBtn, flupItemBtn])
 				b.style.display = isOwner ? "" : "none";
 			setAuto(isOwner);
 		};
