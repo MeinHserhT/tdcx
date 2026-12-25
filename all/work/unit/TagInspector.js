@@ -9,9 +9,53 @@
 	} catch (e) {
 		console.warn("Omnitool: previous cleanup failed", e);
 	}
+	let tornDown = false;
 	const cleanups = [];
+	const activeLoaders = new Set();
+	const NOOP_LOADER = {
+		update() {},
+		pause() {},
+		resume() {},
+		reposition() {},
+		done() {},
+		warn() {},
+		stop() {},
+	};
+	const startLoader = (label, opts) => {
+		if (tornDown || !G.loader?.start) return NOOP_LOADER;
+		const raw = G.loader.start(label, opts);
+		const wrap = {
+			update: (m) => !tornDown && raw.update(m),
+			pause: () => !tornDown && raw.pause(),
+			resume: (m) => !tornDown && raw.resume(m),
+			reposition: () => !tornDown && raw.reposition(),
+			done: (m, d) => {
+				activeLoaders.delete(wrap);
+				if (tornDown) raw.stop();
+				else raw.done(m, d);
+			},
+			warn: (m, d) => {
+				activeLoaders.delete(wrap);
+				if (tornDown) raw.stop();
+				else raw.warn(m, d);
+			},
+			stop: () => {
+				activeLoaders.delete(wrap);
+				raw.stop();
+			},
+		};
+		activeLoaders.add(wrap);
+		return wrap;
+	};
 	const onTeardown = (fn) => cleanups.push(fn);
 	G.teardown = () => {
+		tornDown = true;
+		for (const t of [...activeLoaders]) {
+			try {
+				t.stop();
+			} catch {}
+		}
+		activeLoaders.clear();
 		for (; cleanups.length; )
 			try {
 				cleanups.pop()();
@@ -440,11 +484,23 @@
 			TagInspector.init();
 		} catch (err) {
 			console.error("Omnitool error:", err);
+			if (!tornDown) G.loader?.warn?.("TagInspector failed", 2500);
 		}
 	};
 	if (document.readyState === "loading") {
-		document.addEventListener("DOMContentLoaded", start, { once: true });
-		onTeardown(() => document.removeEventListener("DOMContentLoaded", start));
+		const readyTask = startLoader("Loading TagInspector");
+		const onReady = () => {
+			try {
+				start();
+			} finally {
+				readyTask.stop();
+			}
+		};
+		document.addEventListener("DOMContentLoaded", onReady, { once: true });
+		onTeardown(() => {
+			readyTask.stop();
+			document.removeEventListener("DOMContentLoaded", onReady);
+		});
 	} else {
 		start();
 	}

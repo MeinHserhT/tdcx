@@ -24,6 +24,9 @@
     } catch (e) {
         console.warn("Omnitool: cleanup failed", e);
     }
+    try {
+        G.loader?.clear?.();
+    } catch {}
 
     const $ = (s, p = document) => p.querySelector(s);
     const $$ = (s, p = document) => [...p.querySelectorAll(s)];
@@ -90,6 +93,656 @@
             }
         }
     };
+
+    // Shared precision circle loader for all bookmarklet modules and loaded units (window.__OMNITOOL__.loader)
+    const createLoaderUI = (
+        initialLabel = "Loading",
+        initialBottom = 20,
+        initialMode = "loading",
+    ) => {
+        $("#omnitool-loader-status")?.remove();
+        const SVG_NS = "http://www.w3.org/2000/svg";
+        const reducedMotion = Boolean(
+            window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches,
+        );
+        const spinAnims = [];
+        const iconAnims = [];
+        const rootAnims = [];
+        const runAnim = (list, node, frames, opts) => {
+            if (typeof node?.animate !== "function") return null;
+            try {
+                const a = node.animate(frames, opts);
+                list.push(a);
+                return a;
+            } catch {
+                return null;
+            }
+        };
+        const stopList = (list) => {
+            while (list.length) {
+                try {
+                    list.pop().cancel();
+                } catch {}
+            }
+        };
+        const svgEl = (tag, attrs = {}, parent) => {
+            const n = document.createElementNS(SVG_NS, tag);
+            for (const [k, v] of Object.entries(attrs))
+                n.setAttribute(k, String(v));
+            parent?.appendChild(n);
+            return n;
+        };
+
+        const root = document.createElement("div");
+        root.id = "omnitool-loader-status";
+        root.setAttribute("role", "status");
+        root.setAttribute("aria-live", "polite");
+        root.setAttribute("aria-label", initialLabel || "Loading");
+        root.style.cssText = `all:initial;position:fixed;bottom:${initialBottom}px;left:20px;z-index:2147483647;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%;background-color:rgba(255,255,255,0.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(15,23,42,0.1);box-shadow:0 4px 12px rgba(15,23,42,0.12),0 1px 2px rgba(15,23,42,0.06);pointer-events:none;user-select:none;transition:bottom 180ms cubic-bezier(0.16, 1, 0.3, 1),background-color 180ms ease,border-color 180ms ease,box-shadow 180ms ease;`;
+
+        const svg = svgEl(
+            "svg",
+            {
+                width: 24,
+                height: 24,
+                viewBox: "0 0 28 28",
+                "aria-hidden": "true",
+            },
+            root,
+        );
+        svg.style.cssText =
+            "display:block;width:24px;height:24px;min-width:24px;min-height:24px;overflow:visible;";
+
+        const spinGroup = svgEl("g", {}, svg);
+        spinGroup.style.transition = "opacity 160ms ease";
+
+        // Subtle hairline track
+        svgEl(
+            "circle",
+            {
+                cx: 14,
+                cy: 14,
+                r: 10,
+                fill: "none",
+                stroke: "rgba(24,24,27,0.09)",
+                "stroke-width": 1.8,
+            },
+            spinGroup,
+        );
+
+        // Outer elastic sweeping arc (clockwise, circumference 2*pi*10 ≈ 62.83)
+        const outerWrap = svgEl("g", {}, spinGroup);
+        outerWrap.style.transformOrigin = "14px 14px";
+        outerWrap.style.transformBox = "view-box";
+        const outerArc = svgEl(
+            "circle",
+            {
+                cx: 14,
+                cy: 14,
+                r: 10,
+                fill: "none",
+                stroke: "#18181B",
+                "stroke-width": 2.2,
+                "stroke-linecap": "round",
+                "stroke-dasharray": "22 41",
+                "stroke-dashoffset": 0,
+            },
+            outerWrap,
+        );
+
+        // Inner counter-rotating symmetrical dual-arc reticle (r=5.4, circumference ≈ 33.93)
+        const innerWrap = svgEl("g", {}, spinGroup);
+        innerWrap.style.transformOrigin = "14px 14px";
+        innerWrap.style.transformBox = "view-box";
+        svgEl(
+            "circle",
+            {
+                cx: 14,
+                cy: 14,
+                r: 5.4,
+                fill: "none",
+                stroke: "#71717A",
+                "stroke-width": 1.65,
+                "stroke-linecap": "round",
+                "stroke-dasharray": "7.5 9.46",
+            },
+            innerWrap,
+        );
+
+        // Center anchor dot
+        svgEl(
+            "circle",
+            { cx: 14, cy: 14, r: 1.35, fill: "#18181B" },
+            spinGroup,
+        );
+
+        // Success checkmark icon
+        const doneGroup = svgEl("g", {}, svg);
+        doneGroup.style.transformOrigin = "14px 14px";
+        doneGroup.style.transformBox = "view-box";
+        doneGroup.style.opacity = "0";
+        svgEl(
+            "circle",
+            {
+                cx: 14,
+                cy: 14,
+                r: 9.5,
+                fill: "rgba(22,163,74,0.1)",
+                stroke: "#16A34A",
+                "stroke-width": 1.8,
+            },
+            doneGroup,
+        );
+        svgEl(
+            "path",
+            {
+                d: "M9.8 14.3 L12.7 17.2 L18.4 11.2",
+                fill: "none",
+                stroke: "#15803D",
+                "stroke-width": 2,
+                "stroke-linecap": "round",
+                "stroke-linejoin": "round",
+            },
+            doneGroup,
+        );
+
+        // Warning / timeout icon
+        const warnGroup = svgEl("g", {}, svg);
+        warnGroup.style.transformOrigin = "14px 14px";
+        warnGroup.style.transformBox = "view-box";
+        warnGroup.style.opacity = "0";
+        svgEl(
+            "circle",
+            {
+                cx: 14,
+                cy: 14,
+                r: 9.5,
+                fill: "rgba(217,119,6,0.1)",
+                stroke: "#D97706",
+                "stroke-width": 1.8,
+            },
+            warnGroup,
+        );
+        svgEl(
+            "line",
+            {
+                x1: 14,
+                y1: 9.2,
+                x2: 14,
+                y2: 14.8,
+                stroke: "#B45309",
+                "stroke-width": 2,
+                "stroke-linecap": "round",
+            },
+            warnGroup,
+        );
+        svgEl(
+            "circle",
+            { cx: 14, cy: 18.2, r: 1.15, fill: "#B45309" },
+            warnGroup,
+        );
+
+        (document.body || document.documentElement).appendChild(root);
+
+        if (!reducedMotion) {
+            runAnim(
+                rootAnims,
+                root,
+                [
+                    { opacity: 0, transform: "translateY(8px) scale(0.9)" },
+                    { opacity: 1, transform: "translateY(0) scale(1)" },
+                ],
+                { duration: 200, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+            );
+        }
+
+        const startSpinAnims = () => {
+            if (reducedMotion || spinAnims.length) return;
+            runAnim(
+                spinAnims,
+                outerWrap,
+                [
+                    { transform: "rotate(-90deg)" },
+                    { transform: "rotate(270deg)" },
+                ],
+                { duration: 1800, iterations: Infinity, easing: "linear" },
+            );
+            runAnim(
+                spinAnims,
+                outerArc,
+                [
+                    { strokeDasharray: "6 57", strokeDashoffset: 0 },
+                    {
+                        strokeDasharray: "40 23",
+                        strokeDashoffset: -14,
+                        offset: 0.5,
+                    },
+                    { strokeDasharray: "6 57", strokeDashoffset: -62.83 },
+                ],
+                {
+                    duration: 1350,
+                    iterations: Infinity,
+                    easing: "cubic-bezier(0.4, 0, 0.2, 1)",
+                },
+            );
+            runAnim(
+                spinAnims,
+                innerWrap,
+                [
+                    { transform: "rotate(360deg)" },
+                    { transform: "rotate(0deg)" },
+                ],
+                {
+                    duration: 1500,
+                    iterations: Infinity,
+                    easing: "cubic-bezier(0.45, 0.05, 0.55, 0.95)",
+                },
+            );
+        };
+
+        const applyTone = (bg, border, shadow) => {
+            root.style.backgroundColor = bg;
+            root.style.borderColor = border;
+            root.style.boxShadow = shadow;
+        };
+
+        let mode = null;
+        let removing = false;
+        let exitTimer = null;
+
+        const setBottom = (px) => {
+            if (!removing) root.style.bottom = `${px}px`;
+        };
+
+        const setLoading = (label) => {
+            if (removing) return;
+            root.setAttribute("aria-label", label || "Loading");
+            if (mode === "loading") return;
+            mode = "loading";
+            stopList(iconAnims);
+            spinGroup.style.opacity = "1";
+            doneGroup.style.opacity = "0";
+            warnGroup.style.opacity = "0";
+            applyTone(
+                "rgba(255,255,255,0.94)",
+                "rgba(15,23,42,0.1)",
+                "0 4px 12px rgba(15,23,42,0.12),0 1px 2px rgba(15,23,42,0.06)",
+            );
+            startSpinAnims();
+        };
+
+        const setDone = (label) => {
+            if (removing) return;
+            root.setAttribute("aria-label", label || "Done");
+            stopList(spinAnims);
+            stopList(iconAnims);
+            spinGroup.style.opacity = "0";
+            warnGroup.style.opacity = "0";
+            doneGroup.style.opacity = "1";
+            if (mode !== null && mode !== "done" && !reducedMotion) {
+                runAnim(
+                    iconAnims,
+                    doneGroup,
+                    [
+                        { opacity: 0, transform: "scale(0.8)" },
+                        { opacity: 1, transform: "scale(1)" },
+                    ],
+                    { duration: 180, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+                );
+            }
+            mode = "done";
+            applyTone(
+                "rgba(240,253,244,0.96)",
+                "rgba(22,163,74,0.38)",
+                "0 4px 12px rgba(21,128,61,0.16),0 1px 2px rgba(21,128,61,0.08)",
+            );
+        };
+
+        const setWarn = (label) => {
+            if (removing) return;
+            root.setAttribute("aria-label", label || "Warning");
+            stopList(spinAnims);
+            stopList(iconAnims);
+            spinGroup.style.opacity = "0";
+            doneGroup.style.opacity = "0";
+            warnGroup.style.opacity = "1";
+            if (mode !== null && mode !== "warn" && !reducedMotion) {
+                runAnim(
+                    iconAnims,
+                    warnGroup,
+                    [
+                        { opacity: 0, transform: "scale(0.8)" },
+                        { opacity: 1, transform: "scale(1)" },
+                    ],
+                    { duration: 180, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+                );
+            }
+            mode = "warn";
+            applyTone(
+                "rgba(255,251,235,0.96)",
+                "rgba(217,119,6,0.4)",
+                "0 4px 12px rgba(180,83,9,0.16),0 1px 2px rgba(180,83,9,0.08)",
+            );
+        };
+
+        if (initialMode === "done") setDone(initialLabel);
+        else if (initialMode === "warn") setWarn(initialLabel);
+        else setLoading(initialLabel);
+
+        const destroyNow = () => {
+            removing = true;
+            clearTimeout(exitTimer);
+            exitTimer = null;
+            stopList(spinAnims);
+            stopList(iconAnims);
+            stopList(rootAnims);
+            root.remove();
+        };
+
+        const remove = (onDone) => {
+            if (removing) return;
+            removing = true;
+            root.removeAttribute("id");
+            let cleaned = false;
+            const finish = () => {
+                if (cleaned) return;
+                cleaned = true;
+                clearTimeout(exitTimer);
+                exitTimer = null;
+                stopList(spinAnims);
+                stopList(iconAnims);
+                stopList(rootAnims);
+                root.remove();
+                onDone?.();
+            };
+            if (
+                reducedMotion ||
+                !root.isConnected ||
+                typeof root.animate !== "function"
+            )
+                return finish();
+            stopList(rootAnims);
+            const exitAnim = runAnim(
+                rootAnims,
+                root,
+                [
+                    { opacity: 1, transform: "translateY(0) scale(1)" },
+                    { opacity: 0, transform: "translateY(4px) scale(0.88)" },
+                ],
+                {
+                    duration: 180,
+                    easing: "cubic-bezier(0.4, 0, 1, 1)",
+                    fill: "forwards",
+                },
+            );
+            if (!exitAnim) return finish();
+            exitAnim.onfinish = finish;
+            exitTimer = setTimeout(finish, 240);
+        };
+
+        return {
+            root,
+            setBottom,
+            setLoading,
+            setDone,
+            setWarn,
+            remove,
+            destroyNow,
+        };
+    };
+
+    const createLoaderManager = () => {
+        const tasks = new Map();
+        let nextToken = 1;
+        let ui = null;
+        let exitingUi = null;
+        let dismissTimer = null;
+        let terminalOwner = null;
+
+        const computeBottom = () => {
+            let bottom = 20;
+            const vh =
+                window.innerHeight || document.documentElement.clientHeight || 0;
+            if (!vh) return bottom;
+            for (const sel of ["#qm-panel", "#gpt-aw-container"]) {
+                const node = $(sel);
+                if (!node || !node.isConnected) continue;
+                const r = node.getBoundingClientRect();
+                if (r.width <= 0 || r.height <= 0) continue;
+                if (r.left < 100 && r.bottom > vh - 120) {
+                    bottom = Math.max(bottom, Math.round(vh - r.top + 10));
+                }
+            }
+            return bottom;
+        };
+
+        const getActiveEntry = () => {
+            let latest = null;
+            for (const entry of tasks.values()) {
+                if (entry.active) latest = entry;
+            }
+            return latest;
+        };
+
+        const clearDismiss = () => {
+            clearTimeout(dismissTimer);
+            dismissTimer = null;
+            terminalOwner = null;
+        };
+
+        const hideUI = () => {
+            clearDismiss();
+            if (!ui) return;
+            const prev = ui;
+            ui = null;
+            exitingUi?.destroyNow();
+            exitingUi = prev;
+            prev.remove(() => {
+                if (exitingUi === prev) exitingUi = null;
+            });
+        };
+
+        const ensureUI = (label, mode = "loading") => {
+            clearDismiss();
+            exitingUi?.destroyNow();
+            exitingUi = null;
+            const bottom = computeBottom();
+            if (!ui || !ui.root.isConnected) {
+                ui?.destroyNow();
+                ui = createLoaderUI(label, bottom, mode);
+            } else {
+                ui.setBottom(bottom);
+                if (mode === "done") ui.setDone(label);
+                else if (mode === "warn") ui.setWarn(label);
+                else ui.setLoading(label);
+            }
+            return ui;
+        };
+
+        const syncActive = () => {
+            const active = getActiveEntry();
+            if (active) ensureUI(active.label, "loading");
+            else hideUI();
+        };
+
+        const showTerminal = (
+            kind,
+            label,
+            delay,
+            ownerToken = null,
+            onDismiss = null,
+        ) => {
+            if (getActiveEntry()) {
+                syncActive();
+                if (onDismiss) setTimeout(onDismiss, delay);
+                return;
+            }
+            ensureUI(label, kind);
+            terminalOwner = ownerToken;
+            dismissTimer = setTimeout(() => {
+                dismissTimer = null;
+                terminalOwner = null;
+                hideUI();
+                onDismiss?.();
+            }, delay);
+        };
+
+        const dropTask = (token) => {
+            const entry = tasks.get(token);
+            if (!entry) return null;
+            clearTimeout(entry.timeoutId);
+            entry.timeoutId = null;
+            tasks.delete(token);
+            return entry;
+        };
+
+        const start = (label = "Loading", opts = {}) => {
+            const token = nextToken++;
+            const entry = {
+                label: label || "Loading",
+                active: true,
+                timeoutId: null,
+                remainingMs: opts.timeout > 0 ? opts.timeout : 0,
+                armedAt: 0,
+            };
+
+            const armTimeout = () => {
+                if (entry.remainingMs <= 0) return;
+                clearTimeout(entry.timeoutId);
+                entry.armedAt = Date.now();
+                entry.timeoutId = setTimeout(() => {
+                    if (!tasks.has(token)) return;
+                    dropTask(token);
+                    opts.onTimeout?.();
+                    showTerminal(
+                        "warn",
+                        opts.timeoutLabel || `${entry.label} timed out`,
+                        opts.timeoutDelay ?? 2500,
+                        token,
+                        opts.onTimeoutEnd,
+                    );
+                }, entry.remainingMs);
+            };
+
+            tasks.set(token, entry);
+            armTimeout();
+            syncActive();
+
+            return {
+                update(nextLabel) {
+                    const cur = tasks.get(token);
+                    if (!cur) return;
+                    if (nextLabel !== undefined) cur.label = nextLabel;
+                    if (cur.active) syncActive();
+                },
+                pause() {
+                    const cur = tasks.get(token);
+                    if (!cur || !cur.active) return;
+                    cur.active = false;
+                    if (cur.timeoutId) {
+                        clearTimeout(cur.timeoutId);
+                        cur.timeoutId = null;
+                        cur.remainingMs = Math.max(
+                            0,
+                            cur.remainingMs - (Date.now() - cur.armedAt),
+                        );
+                    }
+                    syncActive();
+                },
+                resume(nextLabel) {
+                    const cur = tasks.get(token);
+                    if (!cur) return;
+                    if (nextLabel !== undefined) cur.label = nextLabel;
+                    if (!cur.active) {
+                        cur.active = true;
+                        armTimeout();
+                    }
+                    syncActive();
+                },
+                reposition() {
+                    if (ui?.root?.isConnected) ui.setBottom(computeBottom());
+                },
+                done(msg, delay = 850) {
+                    if (!dropTask(token)) return;
+                    showTerminal("done", msg || entry.label, delay, token);
+                },
+                warn(msg, delay = 2500) {
+                    if (!dropTask(token)) return;
+                    showTerminal("warn", msg || entry.label, delay, token);
+                },
+                stop() {
+                    if (dropTask(token)) {
+                        syncActive();
+                        return;
+                    }
+                    if (terminalOwner === token) hideUI();
+                },
+            };
+        };
+
+        const track = async (label, fn, opts = {}) => {
+            const task = start(label, opts);
+            let settled = false;
+            const handle = {
+                update: (m) => task.update(m),
+                pause: () => task.pause(),
+                resume: (m) => task.resume(m),
+                reposition: () => task.reposition(),
+                done: (m, d) => {
+                    settled = true;
+                    task.done(m, d);
+                },
+                warn: (m, d) => {
+                    settled = true;
+                    task.warn(m, d);
+                },
+                stop: () => {
+                    settled = true;
+                    task.stop();
+                },
+            };
+            try {
+                const res = await fn(handle);
+                if (!settled) {
+                    if (opts.doneLabel) task.done(opts.doneLabel, opts.doneDelay);
+                    else task.stop();
+                }
+                return res;
+            } catch (err) {
+                if (!settled) {
+                    if (opts.warnLabel !== false)
+                        task.warn(
+                            opts.warnLabel || `${label} failed`,
+                            opts.warnDelay,
+                        );
+                    else task.stop();
+                }
+                throw err;
+            }
+        };
+
+        const done = (label = "Done", delay = 850) =>
+            showTerminal("done", label, delay);
+        const warn = (label = "Warning", delay = 2500) =>
+            showTerminal("warn", label, delay);
+        const reposition = () => {
+            if (ui?.root?.isConnected) ui.setBottom(computeBottom());
+        };
+        const clear = () => {
+            for (const entry of tasks.values()) clearTimeout(entry.timeoutId);
+            tasks.clear();
+            clearDismiss();
+            exitingUi?.destroyNow();
+            exitingUi = null;
+            ui?.destroyNow();
+            ui = null;
+        };
+        const isActive = () => Boolean(getActiveEntry());
+
+        return { start, track, done, warn, reposition, clear, isActive };
+    };
+
+    const loader = (G.loader = createLoaderManager());
 
     /* ============================================================
      * MODULE 1: DASH (LM / BAU team status panel)
@@ -268,13 +921,42 @@
 @media screen and (max-width: 220px) { #cm-root .row-subtime { display: none !important; } }
 `;
 
-    const initDash = () => {
+    const initDash = async () => {
+        const loadTask = loader.start("Loading Dash");
+        let cancelled = false;
+        let waitTimer = null;
+        let waitResolve = null;
+        const wait = (ms) =>
+            new Promise((r) => {
+                waitResolve = r;
+                waitTimer = setTimeout(() => {
+                    waitResolve = null;
+                    r();
+                }, ms);
+            });
+        const cancelInit = () => {
+            cancelled = true;
+            clearTimeout(waitTimer);
+            waitResolve?.();
+            waitResolve = null;
+            loadTask.stop();
+        };
+        cleanups.push(cancelInit);
+
         $('[aria-selected="false"]')?.click();
-        const target = $(".agent-table-container");
-        if (!target)
-            return console.warn(
+        let target = $(".agent-table-container");
+        for (let i = 0; i < 34 && !target; i++) {
+            await wait(150);
+            if (cancelled) return;
+            target = $(".agent-table-container");
+        }
+        if (!target) {
+            console.warn(
                 "Dash: .agent-table-container not found on this page.",
             );
+            loadTask.warn("Agent table not found", 2500);
+            return;
+        }
 
         const me =
             $("[alt='profile photo']")?.src?.match(/photos\/([^/?]+)/)?.[1] ??
@@ -531,6 +1213,15 @@
 
         window.__TDCX_FEATURE__ = "Dash";
         update();
+        if (!$$("tbody tr", target).length) {
+            loadTask.update("Waiting for agent data");
+            for (let i = 0; i < 20 && !$$("tbody tr", target).length; i++) {
+                await wait(150);
+                if (cancelled) return;
+            }
+            if (!cancelled) update();
+        }
+        if (!cancelled) loadTask.stop();
     };
 
     /* ============================================================
@@ -563,271 +1254,18 @@
             );
         };
 
-        const createLoaderUI = () => {
-            $("#omnitool-loader-status")?.remove();
-            const SVG_NS = "http://www.w3.org/2000/svg";
-            const anims = [];
-            const runAnim = (node, frames, opts) => {
-                if (typeof node?.animate !== "function") return null;
-                try {
-                    const a = node.animate(frames, opts);
-                    anims.push(a);
-                    return a;
-                } catch {
-                    return null;
-                }
-            };
-            const stopAnims = () => {
-                while (anims.length) {
-                    try {
-                        anims.pop().cancel();
-                    } catch {}
-                }
-            };
-            const svgEl = (tag, attrs = {}, parent) => {
-                const n = document.createElementNS(SVG_NS, tag);
-                for (const [k, v] of Object.entries(attrs))
-                    n.setAttribute(k, String(v));
-                parent?.appendChild(n);
-                return n;
-            };
-
-            const root = document.createElement("div");
-            root.id = "omnitool-loader-status";
-            root.setAttribute("role", "status");
-            root.setAttribute("aria-live", "polite");
-            root.setAttribute("aria-label", "Loading Omnitool");
-            root.style.cssText =
-                "all:initial;position:fixed;bottom:20px;left:20px;z-index:2147483647;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%;background-color:rgba(255,255,255,0.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(15,23,42,0.1);box-shadow:0 4px 12px rgba(15,23,42,0.12),0 1px 2px rgba(15,23,42,0.06);pointer-events:none;user-select:none;transition:background-color 180ms ease,border-color 180ms ease,box-shadow 180ms ease;";
-
-            const svg = svgEl(
-                "svg",
-                {
-                    width: 24,
-                    height: 24,
-                    viewBox: "0 0 28 28",
-                    "aria-hidden": "true",
-                },
-                root,
-            );
-            svg.style.cssText =
-                "display:block;width:24px;height:24px;min-width:24px;min-height:24px;overflow:visible;";
-
-            const spinGroup = svgEl("g", {}, svg);
-            spinGroup.style.transition = "opacity 160ms ease";
-
-            // Subtle hairline track
-            svgEl(
-                "circle",
-                {
-                    cx: 14,
-                    cy: 14,
-                    r: 10,
-                    fill: "none",
-                    stroke: "rgba(24,24,27,0.09)",
-                    "stroke-width": 1.8,
-                },
-                spinGroup,
-            );
-
-            // Outer elastic sweeping arc (clockwise, circumference 2*pi*10 ≈ 62.83)
-            const outerWrap = svgEl("g", {}, spinGroup);
-            outerWrap.style.transformOrigin = "14px 14px";
-            outerWrap.style.transformBox = "view-box";
-            const outerArc = svgEl(
-                "circle",
-                {
-                    cx: 14,
-                    cy: 14,
-                    r: 10,
-                    fill: "none",
-                    stroke: "#18181B",
-                    "stroke-width": 2.2,
-                    "stroke-linecap": "round",
-                    "stroke-dasharray": "22 41",
-                    "stroke-dashoffset": 0,
-                },
-                outerWrap,
-            );
-
-            // Inner counter-rotating symmetrical dual-arc reticle (r=5.4, circumference ≈ 33.93)
-            const innerWrap = svgEl("g", {}, spinGroup);
-            innerWrap.style.transformOrigin = "14px 14px";
-            innerWrap.style.transformBox = "view-box";
-            svgEl(
-                "circle",
-                {
-                    cx: 14,
-                    cy: 14,
-                    r: 5.4,
-                    fill: "none",
-                    stroke: "#71717A",
-                    "stroke-width": 1.65,
-                    "stroke-linecap": "round",
-                    "stroke-dasharray": "7.5 9.46",
-                },
-                innerWrap,
-            );
-
-            // Center anchor dot
-            svgEl(
-                "circle",
-                { cx: 14, cy: 14, r: 1.35, fill: "#18181B" },
-                spinGroup,
-            );
-
-            // Timeout warning icon (hidden until 12s timeout)
-            const warnGroup = svgEl("g", {}, svg);
-            warnGroup.style.transformOrigin = "14px 14px";
-            warnGroup.style.transformBox = "view-box";
-            warnGroup.style.opacity = "0";
-            svgEl(
-                "circle",
-                {
-                    cx: 14,
-                    cy: 14,
-                    r: 9.5,
-                    fill: "rgba(217,119,6,0.1)",
-                    stroke: "#D97706",
-                    "stroke-width": 1.8,
-                },
-                warnGroup,
-            );
-            svgEl(
-                "line",
-                {
-                    x1: 14,
-                    y1: 9.2,
-                    x2: 14,
-                    y2: 14.8,
-                    stroke: "#B45309",
-                    "stroke-width": 2,
-                    "stroke-linecap": "round",
-                },
-                warnGroup,
-            );
-            svgEl(
-                "circle",
-                { cx: 14, cy: 18.2, r: 1.15, fill: "#B45309" },
-                warnGroup,
-            );
-
-            (document.body || document.documentElement).appendChild(root);
-
-            runAnim(
-                root,
-                [
-                    { opacity: 0, transform: "translateY(8px) scale(0.9)" },
-                    { opacity: 1, transform: "translateY(0) scale(1)" },
-                ],
-                { duration: 200, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
-            );
-            runAnim(
-                outerWrap,
-                [
-                    { transform: "rotate(-90deg)" },
-                    { transform: "rotate(270deg)" },
-                ],
-                { duration: 1800, iterations: Infinity, easing: "linear" },
-            );
-            runAnim(
-                outerArc,
-                [
-                    { strokeDasharray: "6 57", strokeDashoffset: 0 },
-                    {
-                        strokeDasharray: "40 23",
-                        strokeDashoffset: -14,
-                        offset: 0.5,
-                    },
-                    { strokeDasharray: "6 57", strokeDashoffset: -62.83 },
-                ],
-                {
-                    duration: 1350,
-                    iterations: Infinity,
-                    easing: "cubic-bezier(0.4, 0, 0.2, 1)",
-                },
-            );
-            runAnim(
-                innerWrap,
-                [
-                    { transform: "rotate(360deg)" },
-                    { transform: "rotate(0deg)" },
-                ],
-                {
-                    duration: 1500,
-                    iterations: Infinity,
-                    easing: "cubic-bezier(0.45, 0.05, 0.55, 0.95)",
-                },
-            );
-
-            let removing = false;
-            const setTimedOut = () => {
-                if (removing) return;
-                stopAnims();
-                spinGroup.style.opacity = "0";
-                warnGroup.style.opacity = "1";
-                runAnim(
-                    warnGroup,
-                    [
-                        { opacity: 0, transform: "scale(0.8)" },
-                        { opacity: 1, transform: "scale(1)" },
-                    ],
-                    { duration: 180, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
-                );
-                root.setAttribute("aria-label", "Omnitool load timed out");
-                root.style.backgroundColor = "rgba(255,251,235,0.96)";
-                root.style.borderColor = "rgba(217,119,6,0.4)";
-                root.style.boxShadow =
-                    "0 4px 12px rgba(180,83,9,0.16),0 1px 2px rgba(180,83,9,0.08)";
-            };
-
-            const remove = () => {
-                if (removing) return;
-                removing = true;
-                let cleaned = false;
-                const finish = () => {
-                    if (cleaned) return;
-                    cleaned = true;
-                    stopAnims();
-                    root.remove();
-                };
-                if (!root.isConnected || typeof root.animate !== "function")
-                    return finish();
-                const exitAnim = runAnim(
-                    root,
-                    [
-                        { opacity: 1, transform: "translateY(0) scale(1)" },
-                        { opacity: 0, transform: "translateY(4px) scale(0.88)" },
-                    ],
-                    {
-                        duration: 180,
-                        easing: "cubic-bezier(0.4, 0, 1, 1)",
-                        fill: "forwards",
-                    },
-                );
-                if (!exitAnim) return finish();
-                exitAnim.onfinish = finish;
-                setTimeout(finish, 240);
-            };
-
-            return { setTimedOut, remove };
-        };
-
-        const loaderUI = createLoaderUI();
-
         let settled = false;
-        let loadTimer = null;
         let loaderScript = null;
+        let loadTask = null;
         const clearLoader = () => {
             if (settled) return;
             settled = true;
             G.loadingAt = 0;
-            clearTimeout(loadTimer);
             if (loaderScript) {
                 loaderScript.onload = loaderScript.onerror = null;
                 loaderScript = null;
             }
-            loaderUI.remove();
+            loadTask?.stop();
         };
 
         const launchFallback = () => {
@@ -842,12 +1280,16 @@
         };
 
         G.loadingAt = Date.now();
-        loadTimer = setTimeout(() => {
-            if (settled) return;
-            G.loadingAt = 0;
-            loaderUI.setTimedOut();
-            loadTimer = setTimeout(clearLoader, 2500);
-        }, 12000);
+        loadTask = loader.start("Loading Omnitool", {
+            timeout: 12000,
+            timeoutLabel: "Omnitool load timed out",
+            timeoutDelay: 2500,
+            onTimeout: () => {
+                if (settled) return;
+                G.loadingAt = 0;
+            },
+            onTimeoutEnd: clearLoader,
+        });
         cleanups.push(clearLoader);
 
         try {
@@ -874,12 +1316,32 @@
      * ============================================================ */
     const initScreenshotDownload = () => {
         const id = location.pathname.split("/").filter(Boolean)[0];
-        if (!id)
-            return console.warn(
+        if (!id) {
+            console.warn(
                 "Screenshot: no image ID found in URL pathname.",
             );
+            loader.warn("No screenshot image ID found", 2500);
+            return;
+        }
+
+        window.__TDCX_FEATURE__ = "Screenshot";
+        const loadTask = loader.start("Downloading original screenshot");
+        let doneTimer = null;
+        const cleanup = () => {
+            clearTimeout(doneTimer);
+            doneTimer = null;
+            window.removeEventListener("pagehide", cleanup);
+            loadTask.stop();
+        };
+        window.addEventListener("pagehide", cleanup, { once: true });
+        cleanups.push(cleanup);
 
         location.href = `https://screenshot.usercontent.corp.google.com/download/v1/images/${encodeURIComponent(id)}:download?alt=media&contentDispositionAttachment=true&originalBytes=true`;
+        doneTimer = setTimeout(() => {
+            doneTimer = null;
+            window.removeEventListener("pagehide", cleanup);
+            loadTask.done("Download started", 900);
+        }, 1200);
     };
 
     /* ============================================================
@@ -946,7 +1408,7 @@
         const styleEl = el("style", {
             id: "aw-styles",
             parent: mountPoint(),
-            text: ".aw-ga4 { background-color: #FEF3D6; color: #B07505; border: 1px solid rgba(176,117,5,0.15); padding: 2px 6px; border-radius: 6px; font-weight: 600; cursor: pointer; user-select: none; } .aw-ads { background-color: #E2F5E9; color: #1E7F4E; border: 1px solid rgba(30,127,78,0.15); padding: 2px 6px; border-radius: 6px; font-weight: 600; cursor: pointer; user-select: none; } .aw-ec-badge { background-color: #1E8E3E; color: #FFFFFF; padding: 2px 6px; border-radius: 6px; font-size: 11px; font-weight: 700; margin-left: 6px; display: inline-block; vertical-align: middle; user-select: none; box-shadow: 0 1px 3px rgba(0,0,0,0.1); } .aw-hide { display: none !important; } .is-copied.aw-ga4, .is-copied.aw-ads { background-color: #3B72E6 !important; color: white !important; border-color: transparent !important; } .aw-src-cell, .aw-src-cell conversion-source-cell { display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 4px !important; white-space: normal !important; overflow: visible !important; } .aw-src-cell .aw-ads, .aw-src-cell .aw-ga4 { box-sizing: border-box; display: inline-block; max-width: 100%; font-size: 11px; line-height: 1.3; word-break: break-all; } .aw-src-cell .aw-ec-badge { margin-left: 0; } #gpt-aw-container { position: fixed; bottom: 20px; left: 20px; z-index: 999; display: flex; flex-direction: column; gap: 8px; } .gpt-aw-row { display: flex; gap: 6px; align-items: center; } .gpt-aw-badge { padding: 8px 14px; background: #161920; color: #F1F3F5; border: 1px solid #2D323F; border-radius: 8px; font-size: 12px; font-weight: 600; font-family: monospace; box-shadow: 0 4px 16px rgba(0,0,0,0.15); cursor: pointer; transition: all 0.2s ease; user-select: none; } .gpt-aw-badge:hover { background: #2D323F; } .gpt-aw-btn { padding: 8px 12px; background: #0071e3; color: #ffffff; border: 1px solid #0071e3; border-radius: 8px; font-size: 12px; font-weight: 600; font-family: -apple-system, BlinkMacSystemFont, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,0.15); cursor: pointer; transition: all 0.2s ease; user-select: none; } .gpt-aw-btn:hover { background: #0077ed; } .aw-load-card { background: transparent; border: none; box-shadow: none; padding: 2px 0; color: #1F2937; font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 12px; font-weight: 600; text-shadow: 0 1px 3px rgba(255,255,255,0.95), 0 0 6px rgba(255,255,255,0.9); transition: opacity 0.25s ease; user-select: none; } .aw-load-card.is-done { color: #1E8E3E; } .aw-load-card.is-warn { color: #D97706; } .aw-load-card.is-hiding { opacity: 0; pointer-events: none; }",
+            text: ".aw-ga4 { background-color: #FEF3D6; color: #B07505; border: 1px solid rgba(176,117,5,0.15); padding: 2px 6px; border-radius: 6px; font-weight: 600; cursor: pointer; user-select: none; } .aw-ads { background-color: #E2F5E9; color: #1E7F4E; border: 1px solid rgba(30,127,78,0.15); padding: 2px 6px; border-radius: 6px; font-weight: 600; cursor: pointer; user-select: none; } .aw-ec-badge { background-color: #1E8E3E; color: #FFFFFF; padding: 2px 6px; border-radius: 6px; font-size: 11px; font-weight: 700; margin-left: 6px; display: inline-block; vertical-align: middle; user-select: none; box-shadow: 0 1px 3px rgba(0,0,0,0.1); } .aw-hide { display: none !important; } .is-copied.aw-ga4, .is-copied.aw-ads { background-color: #3B72E6 !important; color: white !important; border-color: transparent !important; } .aw-src-cell, .aw-src-cell conversion-source-cell { display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 4px !important; white-space: normal !important; overflow: visible !important; } .aw-src-cell .aw-ads, .aw-src-cell .aw-ga4 { box-sizing: border-box; display: inline-block; max-width: 100%; font-size: 11px; line-height: 1.3; word-break: break-all; } .aw-src-cell .aw-ec-badge { margin-left: 0; } #gpt-aw-container { position: fixed; bottom: 20px; left: 20px; z-index: 999; display: flex; flex-direction: column; gap: 8px; } .gpt-aw-row { display: flex; gap: 6px; align-items: center; } .gpt-aw-badge { padding: 8px 14px; background: #161920; color: #F1F3F5; border: 1px solid #2D323F; border-radius: 8px; font-size: 12px; font-weight: 600; font-family: monospace; box-shadow: 0 4px 16px rgba(0,0,0,0.15); cursor: pointer; transition: all 0.2s ease; user-select: none; } .gpt-aw-badge:hover { background: #2D323F; } .gpt-aw-btn { padding: 8px 12px; background: #0071e3; color: #ffffff; border: 1px solid #0071e3; border-radius: 8px; font-size: 12px; font-weight: 600; font-family: -apple-system, BlinkMacSystemFont, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,0.15); cursor: pointer; transition: all 0.2s ease; user-select: none; } .gpt-aw-btn:hover { background: #0077ed; }",
         });
 
         $("#gpt-aw-container")?.remove();
@@ -955,11 +1417,10 @@
             parent: document.body || document.documentElement,
         });
 
+        const loadTask = loader.start("Loading conversion data");
         let cancelled = false;
         let sleepTimer = null;
         let sleepResolve = null;
-        let hideTimer = null;
-        let fadeTimer = null;
         const wait = (ms) =>
             new Promise((r) => {
                 sleepResolve = r;
@@ -973,47 +1434,26 @@
             clearTimeout(sleepTimer);
             sleepResolve?.();
             sleepResolve = null;
-            clearTimeout(hideTimer);
-            clearTimeout(fadeTimer);
+            loadTask.stop();
             container.remove();
             styleEl.remove();
         };
         cleanups.push(stopAdwords);
         window.__TDCX_FEATURE__ = "AdWords";
 
-        const loadCard = el("div", {
-            id: "aw-loading",
-            className: "aw-load-card",
-            parent: container,
-        });
-        loadCard.setAttribute("role", "status");
-        loadCard.setAttribute("aria-live", "polite");
-
         const setLoading = (msg) => {
             if (cancelled) return;
-            loadCard.textContent = msg;
+            loadTask.update(msg);
         };
 
         const finishLoading = (state, msg, delay = 900) => {
             if (cancelled) return;
-            loadCard.classList.remove("is-done", "is-warn");
-            loadCard.classList.add(state === "warn" ? "is-warn" : "is-done");
-            loadCard.textContent =
-                state === "warn" ? `! ${msg}` : `✓ ${msg}`;
-            clearTimeout(hideTimer);
-            clearTimeout(fadeTimer);
-            hideTimer = setTimeout(() => {
-                if (cancelled) return;
-                loadCard.classList.add("is-hiding");
-                fadeTimer = setTimeout(() => {
-                    if (cancelled) return;
-                    loadCard.remove();
-                    if (!container.children.length) {
-                        container.remove();
-                        styleEl.remove();
-                    }
-                }, 260);
-            }, delay);
+            if (!container.children.length) {
+                container.remove();
+                styleEl.remove();
+            }
+            if (state === "warn") loadTask.warn(msg, delay);
+            else loadTask.done(msg, delay);
         };
 
         const isShown = (n) =>
@@ -1188,6 +1628,7 @@
                 );
             },
         });
+        loadTask.reposition();
 
         const expandBtns = $$(".expand-more");
         expandBtns.forEach((b) => b.click());
@@ -1343,21 +1784,31 @@
      * ============================================================ */
     const safeRun = (name, fn) => {
         try {
-            Promise.resolve(fn()).catch((e) =>
-                console.error(`Omnitool: ${name} failed`, e),
-            );
+            Promise.resolve(fn()).catch((e) => {
+                console.error(`Omnitool: ${name} failed`, e);
+                loader.warn(`${name} failed`, 2500);
+            });
         } catch (e) {
             console.error(`Omnitool: ${name} failed`, e);
+            loader.warn(`${name} failed`, 2500);
         }
     };
 
     const runOnReady = (name, fn) => {
         if (document.readyState !== "loading") return safeRun(name, fn);
-        const onReady = () => safeRun(name, fn);
+        const readyTask = loader.start(`Waiting for page (${name})`);
+        const onReady = () => {
+            try {
+                safeRun(name, fn);
+            } finally {
+                readyTask.stop();
+            }
+        };
         document.addEventListener("DOMContentLoaded", onReady, { once: true });
-        cleanups.push(() =>
-            document.removeEventListener("DOMContentLoaded", onReady),
-        );
+        cleanups.push(() => {
+            readyTask.stop();
+            document.removeEventListener("DOMContentLoaded", onReady);
+        });
     };
 
     if (isDashHost) {
