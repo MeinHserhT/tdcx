@@ -10,9 +10,53 @@
 	} catch (e) {
 		console.warn("Omnitool: previous cleanup failed", e);
 	}
+	let tornDown = false;
 	const cleanups = [];
+	const activeLoaders = new Set();
+	const NOOP_LOADER = {
+		update() {},
+		pause() {},
+		resume() {},
+		reposition() {},
+		done() {},
+		warn() {},
+		stop() {},
+	};
+	const startLoader = (label, opts) => {
+		if (tornDown || !G.loader?.start) return NOOP_LOADER;
+		const raw = G.loader.start(label, opts);
+		const wrap = {
+			update: (m) => !tornDown && raw.update(m),
+			pause: () => !tornDown && raw.pause(),
+			resume: (m) => !tornDown && raw.resume(m),
+			reposition: () => !tornDown && raw.reposition(),
+			done: (m, d) => {
+				activeLoaders.delete(wrap);
+				if (tornDown) raw.stop();
+				else raw.done(m, d);
+			},
+			warn: (m, d) => {
+				activeLoaders.delete(wrap);
+				if (tornDown) raw.stop();
+				else raw.warn(m, d);
+			},
+			stop: () => {
+				activeLoaders.delete(wrap);
+				raw.stop();
+			},
+		};
+		activeLoaders.add(wrap);
+		return wrap;
+	};
 	const onTeardown = (fn) => cleanups.push(fn);
 	G.teardown = () => {
+		tornDown = true;
+		for (const t of [...activeLoaders]) {
+			try {
+				t.stop();
+			} catch {}
+		}
+		activeLoaders.clear();
 		while (cleanups.length) {
 			try {
 				cleanups.pop()();
@@ -373,30 +417,41 @@
 		async run() {
 			window.__TDCX_FEATURE__ = "QPlusAutomator";
 			const options = await QPlusAutomator.promptUser();
-			if (!options) return console.log("🛑 Form automation cancelled by user.");
+			if (!options || tornDown) return console.log("🛑 Form automation cancelled by user.");
 
 			const config = QPlusAutomator.buildConfig(options);
+			const loadTask = startLoader("Populating Q+ form");
+			let settled = false;
 			try {
 				Utils.$(QPlusAutomator.SELECTORS.takeCase)?.click();
 				await Utils.sleep(300);
+				if (tornDown) return;
 
 				Utils.$(`.footer ${QPlusAutomator.SELECTORS.takeCase}`)?.click();
+				loadTask.update("Waiting for Q+ questions");
 				await Utils.waitForElement(QPlusAutomator.SELECTORS.questionContainer);
+				if (tornDown) return;
 
+				loadTask.update("Selecting status");
 				QPlusAutomator.selectOptions(config.status);
 				await Utils.sleep(400);
+				if (tornDown) return;
 
 				if (config.subStatus) {
+					loadTask.update("Selecting sub-status");
 					const prefix = config.subStatus.split(" - ")[0];
 					await Utils.pollForCondition(
 						() => Utils.$$(QPlusAutomator.SELECTORS.label).some((l) => l.textContent.includes(prefix)),
 						150,
 						15,
 					);
+					if (tornDown) return;
 					QPlusAutomator.selectOptions(config.subStatus);
 					await Utils.sleep(300);
+					if (tornDown) return;
 				}
 
+				loadTask.update("Filling Q+ answers");
 				const textareas = Utils.$$(QPlusAutomator.SELECTORS.textarea);
 				[config.ldap, config.date].forEach((val, idx) => {
 					const target = textareas[idx];
@@ -412,10 +467,19 @@
 				config.checkboxQs.forEach((q) => QPlusAutomator.selectOptions(q.choices, { title: q.title, isCheckbox: true }));
 
 				await Utils.sleep(200);
+				if (tornDown) return;
 				Utils.$(QPlusAutomator.SELECTORS.autoSuggestion)?.click();
 				console.log("✅ Form successfully populated.");
+				settled = true;
+				loadTask.done("Form populated", 900);
 			} catch (error) {
 				console.error("❌ Error during form automation:", error);
+				if (!tornDown) {
+					settled = true;
+					loadTask.warn("Form automation failed", 2500);
+				}
+			} finally {
+				if (!settled) loadTask.stop();
 			}
 		},
 	};
@@ -425,12 +489,26 @@
 	// ==========================================
 	const start = () => {
 		window.__TDCX_FEATURE__ = "QPlusAutomator";
-		QPlusAutomator.run().catch((err) => console.error("Omnitool error:", err));
+		QPlusAutomator.run().catch((err) => {
+			console.error("Omnitool error:", err);
+			if (!tornDown) G.loader?.warn?.("QPlusAutomator failed", 2500);
+		});
 	};
 
 	if (document.readyState === "loading") {
-		document.addEventListener("DOMContentLoaded", start, { once: true });
-		onTeardown(() => document.removeEventListener("DOMContentLoaded", start));
+		const readyTask = startLoader("Loading QPlusAutomator");
+		const onReady = () => {
+			try {
+				start();
+			} finally {
+				readyTask.stop();
+			}
+		};
+		document.addEventListener("DOMContentLoaded", onReady, { once: true });
+		onTeardown(() => {
+			readyTask.stop();
+			document.removeEventListener("DOMContentLoaded", onReady);
+		});
 	} else {
 		start();
 	}

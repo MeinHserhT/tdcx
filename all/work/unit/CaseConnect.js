@@ -6,8 +6,52 @@
 	try {
 		G.teardown?.();
 	} catch { }
+	let tornDown = false;
 	const cleanups = [];
+	const activeLoaders = new Set();
+	const NOOP_LOADER = {
+		update() { },
+		pause() { },
+		resume() { },
+		reposition() { },
+		done() { },
+		warn() { },
+		stop() { },
+	};
+	const startLoader = (label, opts) => {
+		if (tornDown || !G.loader?.start) return NOOP_LOADER;
+		const raw = G.loader.start(label, opts);
+		const wrap = {
+			update: (m) => !tornDown && raw.update(m),
+			pause: () => !tornDown && raw.pause(),
+			resume: (m) => !tornDown && raw.resume(m),
+			reposition: () => !tornDown && raw.reposition(),
+			done: (m, d) => {
+				activeLoaders.delete(wrap);
+				if (tornDown) raw.stop();
+				else raw.done(m, d);
+			},
+			warn: (m, d) => {
+				activeLoaders.delete(wrap);
+				if (tornDown) raw.stop();
+				else raw.warn(m, d);
+			},
+			stop: () => {
+				activeLoaders.delete(wrap);
+				raw.stop();
+			},
+		};
+		activeLoaders.add(wrap);
+		return wrap;
+	};
 	G.teardown = () => {
+		tornDown = true;
+		for (const t of [...activeLoaders]) {
+			try {
+				t.stop();
+			} catch { }
+		}
+		activeLoaders.clear();
 		while (cleanups.length)
 			try {
 				cleanups.pop()();
@@ -1671,12 +1715,34 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				if (retryBtn.disabled) return;
 				retryBtn.disabled = true;
 				retryBtn.textContent = "Đang crawl Q+...";
-				const res = await onRetry();
-				if (res?.entry) return close(res.entry);
-				if (!res?.needsGaugeVisit) return close(null);
-				sub.textContent = "Vẫn chưa có phiên Gauge — hãy đợi trang Gauge tải xong rồi bấm thử lại.";
-				retryBtn.textContent = "Thử crawl lại Q+";
-				retryBtn.disabled = false;
+				const crawlTask = startLoader("Crawling Q+ entry");
+				try {
+					const res = await onRetry();
+					if (tornDown || !retryBtn.isConnected) {
+						crawlTask.stop();
+						return;
+					}
+					if (res?.entry) {
+						crawlTask.stop();
+						return close(res.entry);
+					}
+					if (!res?.needsGaugeVisit) {
+						crawlTask.stop();
+						return close(null);
+					}
+					crawlTask.warn("Gauge session not ready", 2000);
+					sub.textContent = "Vẫn chưa có phiên Gauge — hãy đợi trang Gauge tải xong rồi bấm thử lại.";
+					retryBtn.textContent = "Thử crawl lại Q+";
+					retryBtn.disabled = false;
+				} catch {
+					if (tornDown || !retryBtn.isConnected) {
+						crawlTask.stop();
+						return;
+					}
+					crawlTask.warn("Q+ crawl failed", 2000);
+					retryBtn.textContent = "Thử crawl lại Q+";
+					retryBtn.disabled = false;
+				}
 			});
 			modalBtn(actions, "Bỏ qua (để NA)", NEUTRAL_BTN, () => close(null));
 		});
@@ -2151,16 +2217,30 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		flupBtn.dataset.busy = "1";
 		clearTimeout(state.removeTimer);
 		state.removeTimer = null;
+		const loadTask = startLoader("Loading case details");
+		let settled = false;
+		const whilePrompting = async (fn, resumeLabel) => {
+			loadTask.pause();
+			try {
+				return await fn();
+			} finally {
+				if (!tornDown && flupBtn.dataset.busy)
+					loadTask.resume(resumeLabel);
+			}
+		};
 		try {
 			if (!visibleOr(SEL.APPT)) {
 				visibleOr(SEL.IS_NEW)?.click();
 				await waitFor(() => visibleOr(SEL.APPT), 8000);
 			}
+			if (tornDown) return;
 			if (!visibleOr("._connectcase_info--outer"))
 				visibleOr(SEL.RECRAWL)?.click();
 			await sleep(250);
+			if (tornDown) return;
 
 			await clickWait(visibleOr('[aria-label="Overview"]'), 300);
+			if (tornDown) return;
 			const overviewTasks = scrapeDomTasks();
 			const caseId = scrapeCaseId();
 			const qplusPromise = fetchQPlusForCase(caseId).catch(() => ({ entry: null, needsGaugeVisit: false }));
@@ -2180,17 +2260,44 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					200,
 				);
 			}
+			if (tornDown) return;
 
-			const templateKey = await promptCaseType(daysOffset);
+			const templateKey = STEP_OPTIONS[daysOffset]
+				? await whilePrompting(
+						() => promptCaseType(daysOffset),
+						"Updating follow-up date",
+					)
+				: null;
+			if (tornDown) return;
+			loadTask.update("Updating follow-up date");
 			await setFollowUpDate(templateKey === "WAITING_INPUT" ? 3 : daysOffset);
+			if (tornDown) return;
+
+			loadTask.update("Loading case log");
 			await openFullCaseLog();
+			if (tornDown) return;
 
 			const seIds = scrapeSpeakeasyIds();
 			const verifiedTags = scrapeVerifiedTags();
 			const snipTab = visibleOr(SEL.REFRESH_SNIPS);
-			if (snipTab) await clickWait(snipTab, 2000);
+			if (snipTab) {
+				loadTask.update("Refreshing screenshots");
+				await clickWait(snipTab, 2000);
+			}
+			if (tornDown) return;
 			const shots = scrapeScreenshots();
-			const screenshots = (await askAddScreenshots(shots.length)) ? await pickScreenshots(shots) : [];
+			const screenshots = shots.length
+				? await whilePrompting(
+						async () =>
+							(await askAddScreenshots(shots.length))
+								? await pickScreenshots(shots)
+								: [],
+						"Checking Q+ entry",
+					)
+				: [];
+			if (tornDown) return;
+
+			loadTask.update("Checking Q+ entry");
 			let qplusTimer;
 			const qplusRes = await Promise.race([
 				qplusPromise,
@@ -2201,17 +2308,24 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					);
 				}),
 			]).finally(() => clearTimeout(qplusTimer));
+			if (tornDown) return;
 			let qplusEntry = qplusRes?.entry || null;
 			if (!qplusEntry && qplusRes?.needsGaugeVisit) {
-				qplusEntry = await promptGaugeVisit(() =>
-					fetchQPlusForCase(caseId, { forceLive: true }).catch(() => ({ entry: null, needsGaugeVisit: true })),
+				qplusEntry = await whilePrompting(
+					() =>
+						promptGaugeVisit(() =>
+							fetchQPlusForCase(caseId, { forceLive: true }).catch(() => ({ entry: null, needsGaugeVisit: true })),
+						),
+					"Preparing follow-up",
 				);
 			}
+			if (tornDown) return;
 			const finalDomTasks = overviewTasks || scrapeDomTasks();
 			const resolvedCfg = resolveTemplate(templateKey, finalDomTasks, isAppt5DaysBefore());
 			const finalTaskVal = finalDomTasks || resolvedCfg?.taskTypes || "NA";
 			const emailTagName = tagsForTasks(finalTaskVal);
 			if (EMAIL_TEMPLATES[templateKey]) {
+				loadTask.update("Creating follow-up email");
 				try {
 					const emailCreated = await createSubStatusEmail(templateKey, {
 						caseId: caseId || scrapeCaseId(),
@@ -2224,6 +2338,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					if (emailCreated) await sleep(600);
 				} catch { }
 			}
+			if (tornDown) return;
+			loadTask.update("Inserting case note");
 			const html = buildNoteTemplateHTML(templateKey, {
 				verifiedTags,
 				domTasks: finalDomTasks,
@@ -2232,9 +2348,18 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				qplusEntry,
 			});
 			await insertNote(html, true, true);
+			if (!tornDown) {
+				settled = true;
+				loadTask.done("Follow-up ready", 900);
+			}
 		} catch (err) {
 			console.error("Follow up script failed", err);
+			if (!tornDown) {
+				settled = true;
+				loadTask.warn("Follow-up failed", 2500);
+			}
 		} finally {
+			if (!settled) loadTask.stop();
 			delete flupBtn.dataset.busy;
 		}
 	};
@@ -2263,10 +2388,15 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			style: "background-color:#A5D8FF;",
 			parent: panel,
 			onClick: async () => {
+				const task = startLoader("Opening follow-up list");
 				$('[debug-id="dock-item-home"]')?.click();
 				try {
 					(await waitFor(SEL.FLUP_LIST_ITEM)).click();
-				} catch { }
+					task.stop();
+				} catch {
+					if (!tornDown) task.warn("Follow-up item not found", 2000);
+					else task.stop();
+				}
 			},
 		});
 		const flupWrap = el("div", { style: "position:relative;", parent: panel });
@@ -2424,7 +2554,21 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		});
 	};
 
-	document.readyState === "loading"
-		? document.addEventListener("DOMContentLoaded", init, { once: true })
-		: init();
+	if (document.readyState === "loading") {
+		const readyTask = startLoader("Loading CaseConnect");
+		const onReady = () => {
+			try {
+				init();
+			} finally {
+				readyTask.stop();
+			}
+		};
+		document.addEventListener("DOMContentLoaded", onReady, { once: true });
+		cleanups.push(() => {
+			readyTask.stop();
+			document.removeEventListener("DOMContentLoaded", onReady);
+		});
+	} else {
+		init();
+	}
 })();
