@@ -13,19 +13,17 @@
 		update() { },
 		pause() { },
 		resume() { },
-		reposition() { },
 		done() { },
 		warn() { },
 		stop() { },
 	};
-	const startLoader = (label, opts) => {
+	const startLoader = (label) => {
 		if (tornDown || !G.loader?.start) return NOOP_LOADER;
-		const raw = G.loader.start(label, opts);
+		const raw = G.loader.start(label);
 		const wrap = {
 			update: (m) => !tornDown && raw.update(m),
 			pause: () => !tornDown && raw.pause(),
 			resume: (m) => !tornDown && raw.resume(m),
-			reposition: () => !tornDown && raw.reposition(),
 			done: (m, d) => {
 				activeLoaders.delete(wrap);
 				if (tornDown) raw.stop();
@@ -2219,13 +2217,12 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		state.removeTimer = null;
 		const loadTask = startLoader("Loading case details");
 		let settled = false;
-		const whilePrompting = async (fn, resumeLabel) => {
+		const whilePrompting = async (fn) => {
 			loadTask.pause();
 			try {
 				return await fn();
 			} finally {
-				if (!tornDown && flupBtn.dataset.busy)
-					loadTask.resume(resumeLabel);
+				if (!tornDown && flupBtn.dataset.busy) loadTask.resume();
 			}
 		};
 		try {
@@ -2263,10 +2260,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			if (tornDown) return;
 
 			const templateKey = STEP_OPTIONS[daysOffset]
-				? await whilePrompting(
-						() => promptCaseType(daysOffset),
-						"Updating follow-up date",
-					)
+				? await whilePrompting(() => promptCaseType(daysOffset))
 				: null;
 			if (tornDown) return;
 			loadTask.update("Updating follow-up date");
@@ -2287,12 +2281,10 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			if (tornDown) return;
 			const shots = scrapeScreenshots();
 			const screenshots = shots.length
-				? await whilePrompting(
-						async () =>
-							(await askAddScreenshots(shots.length))
-								? await pickScreenshots(shots)
-								: [],
-						"Checking Q+ entry",
+				? await whilePrompting(async () =>
+						(await askAddScreenshots(shots.length))
+							? await pickScreenshots(shots)
+							: [],
 					)
 				: [];
 			if (tornDown) return;
@@ -2311,12 +2303,10 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			if (tornDown) return;
 			let qplusEntry = qplusRes?.entry || null;
 			if (!qplusEntry && qplusRes?.needsGaugeVisit) {
-				qplusEntry = await whilePrompting(
-					() =>
-						promptGaugeVisit(() =>
-							fetchQPlusForCase(caseId, { forceLive: true }).catch(() => ({ entry: null, needsGaugeVisit: true })),
-						),
-					"Preparing follow-up",
+				qplusEntry = await whilePrompting(() =>
+					promptGaugeVisit(() =>
+						fetchQPlusForCase(caseId, { forceLive: true }).catch(() => ({ entry: null, needsGaugeVisit: true })),
+					),
 				);
 			}
 			if (tornDown) return;
@@ -2348,16 +2338,12 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				qplusEntry,
 			});
 			await insertNote(html, true, true);
-			if (!tornDown) {
-				settled = true;
-				loadTask.done("Follow-up ready", 900);
-			}
+			settled = true;
+			loadTask.done("Follow-up ready", 900);
 		} catch (err) {
 			console.error("Follow up script failed", err);
-			if (!tornDown) {
-				settled = true;
-				loadTask.warn("Follow-up failed", 2500);
-			}
+			settled = true;
+			loadTask.warn("Follow-up failed", 2500);
 		} finally {
 			if (!settled) loadTask.stop();
 			delete flupBtn.dataset.busy;
@@ -2394,8 +2380,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					(await waitFor(SEL.FLUP_LIST_ITEM)).click();
 					task.stop();
 				} catch {
-					if (!tornDown) task.warn("Follow-up item not found", 2000);
-					else task.stop();
+					task.warn("Follow-up item not found", 2000);
 				}
 			},
 		});

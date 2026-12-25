@@ -13,23 +13,12 @@
 	let tornDown = false;
 	const cleanups = [];
 	const activeLoaders = new Set();
-	const NOOP_LOADER = {
-		update() {},
-		pause() {},
-		resume() {},
-		reposition() {},
-		done() {},
-		warn() {},
-		stop() {},
-	};
-	const startLoader = (label, opts) => {
+	const NOOP_LOADER = { update() {}, done() {}, warn() {}, stop() {} };
+	const startLoader = (label) => {
 		if (tornDown || !G.loader?.start) return NOOP_LOADER;
-		const raw = G.loader.start(label, opts);
+		const raw = G.loader.start(label);
 		const wrap = {
 			update: (m) => !tornDown && raw.update(m),
-			pause: () => !tornDown && raw.pause(),
-			resume: (m) => !tornDown && raw.resume(m),
-			reposition: () => !tornDown && raw.reposition(),
 			done: (m, d) => {
 				activeLoaders.delete(wrap);
 				if (tornDown) raw.stop();
@@ -474,10 +463,8 @@
 				loadTask.done("Form populated", 900);
 			} catch (error) {
 				console.error("❌ Error during form automation:", error);
-				if (!tornDown) {
-					settled = true;
-					loadTask.warn("Form automation failed", 2500);
-				}
+				settled = true;
+				loadTask.warn("Form automation failed", 2500);
 			} finally {
 				if (!settled) loadTask.stop();
 			}

@@ -81,6 +81,26 @@
     };
     const toSafeHTML = (html) => getTT().createHTML(html);
     const toSafeURL = (url) => getTT().createScriptURL(url);
+    const makeWait = () => {
+        let timer = null;
+        let resolve = null;
+        return {
+            wait: (ms) =>
+                new Promise((r) => {
+                    resolve = r;
+                    timer = setTimeout(() => {
+                        resolve = null;
+                        r();
+                    }, ms);
+                }),
+            cancel: () => {
+                clearTimeout(timer);
+                timer = null;
+                resolve?.();
+                resolve = null;
+            },
+        };
+    };
 
     // Every module registers its own cleanup; G.teardown runs all of them
     const cleanups = [];
@@ -340,10 +360,28 @@
             );
         };
 
-        const applyTone = (bg, border, shadow) => {
-            root.style.backgroundColor = bg;
-            root.style.borderColor = border;
-            root.style.boxShadow = shadow;
+        const MODES = {
+            loading: {
+                group: spinGroup,
+                fallback: "Loading",
+                bg: "rgba(255,255,255,0.94)",
+                border: "rgba(15,23,42,0.1)",
+                shadow: "0 4px 12px rgba(15,23,42,0.12),0 1px 2px rgba(15,23,42,0.06)",
+            },
+            done: {
+                group: doneGroup,
+                fallback: "Done",
+                bg: "rgba(240,253,244,0.96)",
+                border: "rgba(22,163,74,0.38)",
+                shadow: "0 4px 12px rgba(21,128,61,0.16),0 1px 2px rgba(21,128,61,0.08)",
+            },
+            warn: {
+                group: warnGroup,
+                fallback: "Warning",
+                bg: "rgba(255,251,235,0.96)",
+                border: "rgba(217,119,6,0.4)",
+                shadow: "0 4px 12px rgba(180,83,9,0.16),0 1px 2px rgba(180,83,9,0.08)",
+            },
         };
 
         let mode = null;
@@ -354,35 +392,24 @@
             if (!removing) root.style.bottom = `${px}px`;
         };
 
-        const setLoading = (label) => {
+        const setMode = (nextMode, label) => {
             if (removing) return;
-            root.setAttribute("aria-label", label || "Loading");
-            if (mode === "loading") return;
-            mode = "loading";
+            const key = MODES[nextMode] ? nextMode : "loading";
+            const cfg = MODES[key];
+            root.setAttribute("aria-label", label || cfg.fallback);
+            if (mode === key) return;
+            const prevMode = mode;
+            mode = key;
             stopList(iconAnims);
-            spinGroup.style.opacity = "1";
-            doneGroup.style.opacity = "0";
-            warnGroup.style.opacity = "0";
-            applyTone(
-                "rgba(255,255,255,0.94)",
-                "rgba(15,23,42,0.1)",
-                "0 4px 12px rgba(15,23,42,0.12),0 1px 2px rgba(15,23,42,0.06)",
-            );
-            startSpinAnims();
-        };
-
-        const setDone = (label) => {
-            if (removing) return;
-            root.setAttribute("aria-label", label || "Done");
-            stopList(spinAnims);
-            stopList(iconAnims);
-            spinGroup.style.opacity = "0";
-            warnGroup.style.opacity = "0";
-            doneGroup.style.opacity = "1";
-            if (mode !== null && mode !== "done" && !reducedMotion) {
+            if (key === "loading") startSpinAnims();
+            else stopList(spinAnims);
+            spinGroup.style.opacity = key === "loading" ? "1" : "0";
+            doneGroup.style.opacity = key === "done" ? "1" : "0";
+            warnGroup.style.opacity = key === "warn" ? "1" : "0";
+            if (key !== "loading" && prevMode !== null && !reducedMotion) {
                 runAnim(
                     iconAnims,
-                    doneGroup,
+                    cfg.group,
                     [
                         { opacity: 0, transform: "scale(0.8)" },
                         { opacity: 1, transform: "scale(1)" },
@@ -390,44 +417,12 @@
                     { duration: 180, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
                 );
             }
-            mode = "done";
-            applyTone(
-                "rgba(240,253,244,0.96)",
-                "rgba(22,163,74,0.38)",
-                "0 4px 12px rgba(21,128,61,0.16),0 1px 2px rgba(21,128,61,0.08)",
-            );
+            root.style.backgroundColor = cfg.bg;
+            root.style.borderColor = cfg.border;
+            root.style.boxShadow = cfg.shadow;
         };
 
-        const setWarn = (label) => {
-            if (removing) return;
-            root.setAttribute("aria-label", label || "Warning");
-            stopList(spinAnims);
-            stopList(iconAnims);
-            spinGroup.style.opacity = "0";
-            doneGroup.style.opacity = "0";
-            warnGroup.style.opacity = "1";
-            if (mode !== null && mode !== "warn" && !reducedMotion) {
-                runAnim(
-                    iconAnims,
-                    warnGroup,
-                    [
-                        { opacity: 0, transform: "scale(0.8)" },
-                        { opacity: 1, transform: "scale(1)" },
-                    ],
-                    { duration: 180, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
-                );
-            }
-            mode = "warn";
-            applyTone(
-                "rgba(255,251,235,0.96)",
-                "rgba(217,119,6,0.4)",
-                "0 4px 12px rgba(180,83,9,0.16),0 1px 2px rgba(180,83,9,0.08)",
-            );
-        };
-
-        if (initialMode === "done") setDone(initialLabel);
-        else if (initialMode === "warn") setWarn(initialLabel);
-        else setLoading(initialLabel);
+        setMode(initialMode, initialLabel);
 
         const destroyNow = () => {
             removing = true;
@@ -447,12 +442,7 @@
             const finish = () => {
                 if (cleaned) return;
                 cleaned = true;
-                clearTimeout(exitTimer);
-                exitTimer = null;
-                stopList(spinAnims);
-                stopList(iconAnims);
-                stopList(rootAnims);
-                root.remove();
+                destroyNow();
                 onDone?.();
             };
             if (
@@ -480,15 +470,7 @@
             exitTimer = setTimeout(finish, 240);
         };
 
-        return {
-            root,
-            setBottom,
-            setLoading,
-            setDone,
-            setWarn,
-            remove,
-            destroyNow,
-        };
+        return { root, setBottom, setMode, remove, destroyNow };
     };
 
     const createLoaderManager = () => {
@@ -552,11 +534,8 @@
                 ui = createLoaderUI(label, bottom, mode);
             } else {
                 ui.setBottom(bottom);
-                if (mode === "done") ui.setDone(label);
-                else if (mode === "warn") ui.setWarn(label);
-                else ui.setLoading(label);
+                ui.setMode(mode, label);
             }
-            return ui;
         };
 
         const syncActive = () => {
@@ -602,14 +581,9 @@
                 label: label || "Loading",
                 active: true,
                 timeoutId: null,
-                remainingMs: opts.timeout > 0 ? opts.timeout : 0,
-                armedAt: 0,
             };
 
-            const armTimeout = () => {
-                if (entry.remainingMs <= 0) return;
-                clearTimeout(entry.timeoutId);
-                entry.armedAt = Date.now();
+            if (opts.timeout > 0) {
                 entry.timeoutId = setTimeout(() => {
                     if (!tasks.has(token)) return;
                     dropTask(token);
@@ -621,11 +595,10 @@
                         token,
                         opts.onTimeoutEnd,
                     );
-                }, entry.remainingMs);
-            };
+                }, opts.timeout);
+            }
 
             tasks.set(token, entry);
-            armTimeout();
             syncActive();
 
             return {
@@ -639,24 +612,13 @@
                     const cur = tasks.get(token);
                     if (!cur || !cur.active) return;
                     cur.active = false;
-                    if (cur.timeoutId) {
-                        clearTimeout(cur.timeoutId);
-                        cur.timeoutId = null;
-                        cur.remainingMs = Math.max(
-                            0,
-                            cur.remainingMs - (Date.now() - cur.armedAt),
-                        );
-                    }
                     syncActive();
                 },
                 resume(nextLabel) {
                     const cur = tasks.get(token);
                     if (!cur) return;
                     if (nextLabel !== undefined) cur.label = nextLabel;
-                    if (!cur.active) {
-                        cur.active = true;
-                        armTimeout();
-                    }
+                    cur.active = true;
                     syncActive();
                 },
                 reposition() {
@@ -680,54 +642,8 @@
             };
         };
 
-        const track = async (label, fn, opts = {}) => {
-            const task = start(label, opts);
-            let settled = false;
-            const handle = {
-                update: (m) => task.update(m),
-                pause: () => task.pause(),
-                resume: (m) => task.resume(m),
-                reposition: () => task.reposition(),
-                done: (m, d) => {
-                    settled = true;
-                    task.done(m, d);
-                },
-                warn: (m, d) => {
-                    settled = true;
-                    task.warn(m, d);
-                },
-                stop: () => {
-                    settled = true;
-                    task.stop();
-                },
-            };
-            try {
-                const res = await fn(handle);
-                if (!settled) {
-                    if (opts.doneLabel) task.done(opts.doneLabel, opts.doneDelay);
-                    else task.stop();
-                }
-                return res;
-            } catch (err) {
-                if (!settled) {
-                    if (opts.warnLabel !== false)
-                        task.warn(
-                            opts.warnLabel || `${label} failed`,
-                            opts.warnDelay,
-                        );
-                    else task.stop();
-                }
-                throw err;
-            }
-        };
-
-        const done = (label = "Done", delay = 850) =>
-            showTerminal("done", label, delay);
         const warn = (label = "Warning", delay = 2500) =>
             showTerminal("warn", label, delay);
-        const reposition = () => {
-            if (ui?.root?.isConnected) ui.setBottom(computeBottom());
-        };
         const clear = () => {
             for (const entry of tasks.values()) clearTimeout(entry.timeoutId);
             tasks.clear();
@@ -737,9 +653,8 @@
             ui?.destroyNow();
             ui = null;
         };
-        const isActive = () => Boolean(getActiveEntry());
 
-        return { start, track, done, warn, reposition, clear, isActive };
+        return { start, warn, clear };
     };
 
     const loader = (G.loader = createLoaderManager());
@@ -924,21 +839,10 @@
     const initDash = async () => {
         const loadTask = loader.start("Loading Dash");
         let cancelled = false;
-        let waitTimer = null;
-        let waitResolve = null;
-        const wait = (ms) =>
-            new Promise((r) => {
-                waitResolve = r;
-                waitTimer = setTimeout(() => {
-                    waitResolve = null;
-                    r();
-                }, ms);
-            });
+        const { wait, cancel: cancelWait } = makeWait();
         const cancelInit = () => {
             cancelled = true;
-            clearTimeout(waitTimer);
-            waitResolve?.();
-            waitResolve = null;
+            cancelWait();
             loadTask.stop();
         };
         cleanups.push(cancelInit);
@@ -1219,9 +1123,9 @@
                 await wait(150);
                 if (cancelled) return;
             }
-            if (!cancelled) update();
+            update();
         }
-        if (!cancelled) loadTask.stop();
+        loadTask.stop();
     };
 
     /* ============================================================
@@ -1285,7 +1189,6 @@
             timeoutLabel: "Omnitool load timed out",
             timeoutDelay: 2500,
             onTimeout: () => {
-                if (settled) return;
                 G.loadingAt = 0;
             },
             onTimeoutEnd: clearLoader,
@@ -1419,21 +1322,10 @@
 
         const loadTask = loader.start("Loading conversion data");
         let cancelled = false;
-        let sleepTimer = null;
-        let sleepResolve = null;
-        const wait = (ms) =>
-            new Promise((r) => {
-                sleepResolve = r;
-                sleepTimer = setTimeout(() => {
-                    sleepResolve = null;
-                    r();
-                }, ms);
-            });
+        const { wait, cancel: cancelWait } = makeWait();
         const stopAdwords = () => {
             cancelled = true;
-            clearTimeout(sleepTimer);
-            sleepResolve?.();
-            sleepResolve = null;
+            cancelWait();
             loadTask.stop();
             container.remove();
             styleEl.remove();
