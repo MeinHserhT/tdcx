@@ -3,84 +3,43 @@
 	// ============================================================================
 	// SECTION 1: GLOBAL LIFECYCLE & TEARDOWN REGISTRY
 	// ============================================================================
-	const G = window.__OMNITOOL__ ||= {};
+	const G = (window.__OMNITOOL__ ||= {});
 	try {
 		G.teardown?.();
 	} catch (e) {
 		console.warn("Omnitool: previous cleanup failed", e);
 	}
 	const cleanups = [];
-	const onTeardown = fn => cleanups.push(fn);
+	const onTeardown = (fn) => cleanups.push(fn);
 	G.teardown = () => {
-		for (; cleanups.length;) try {
-			cleanups.pop()();
-		} catch (e) {
-			console.warn("Omnitool: cleanup error", e);
-		}
+		for (; cleanups.length; )
+			try {
+				cleanups.pop()();
+			} catch (e) {
+				console.warn("Omnitool: cleanup error", e);
+			}
 	};
 	// ============================================================================
-	// SECTION 2: TRUSTED TYPES SECURITY LAYER
-	// ============================================================================
-	const toSafeHTML = html => {
-		if (!G.tt) {
-			const pass = {
-				createHTML: s => s
-			};
-			for (const name of ["omnitool", "default"]) try {
-				G.tt ||= window.trustedTypes?.createPolicy?.(name, pass);
-			} catch { }
-			G.tt ||= window.trustedTypes?.defaultPolicy || pass;
-		}
-		return G.tt.createHTML(html);
-	};
-	// ============================================================================
-	// SECTION 3: SHARED DOM & ASYNC UTILITY LIBRARY
+	// SECTION 2: SHARED DOM UTILITY LIBRARY
 	// ============================================================================
 	const Utils = {
-		sleep: ms => new Promise((resolve => setTimeout(resolve, ms))),
 		$: (selector, parent = document) => parent.querySelector(selector),
-		$$: (selector, parent = document) => [...parent.querySelectorAll(selector)],
-		toSafeHTML,
-		createEl(tag, { parent, onClick, style, text, html, ...props } = {}) {
+		createEl(tag, { parent, onClick, style, text, ...props } = {}) {
 			const el = document.createElement(tag);
 			if (void 0 !== text) el.textContent = text;
-			if (void 0 !== html) el.innerHTML = toSafeHTML(html);
-			if (style) if ("string" === typeof style) el.style.cssText = style; else Object.assign(el.style, style);
+			if (style)
+				if ("string" === typeof style) el.style.cssText = style;
+				else Object.assign(el.style, style);
 			if (onClick) el.addEventListener("click", onClick);
-			for (const [key, value] of Object.entries(props)) if (key.startsWith("data-")) el.setAttribute(key, value); else el[key] = value;
+			for (const [key, value] of Object.entries(props))
+				if (key.startsWith("data-")) el.setAttribute(key, value);
+				else el[key] = value;
 			if (parent) parent.appendChild(el);
 			return el;
 		},
-		addStyle(id, cssText) {
-			document.getElementById(id)?.remove();
-			const styleEl = document.createElement("style");
-			styleEl.id = id;
-			styleEl.textContent = cssText;
-			(document.head || document.documentElement).appendChild(styleEl);
-		},
-		waitForElement: (selector, timeout = 5e3) => new Promise(((resolve, reject) => {
-			const existing = document.querySelector(selector);
-			if (existing) return resolve(existing);
-			const observer = new MutationObserver((() => {
-				const found = document.querySelector(selector);
-				if (found) {
-					observer.disconnect();
-					clearTimeout(timer);
-					resolve(found);
-				}
-			}));
-			observer.observe(document.documentElement, {
-				childList: true,
-				subtree: true
-			});
-			const timer = setTimeout((() => {
-				observer.disconnect();
-				reject(new Error(`Timeout waiting for: ${selector}`));
-			}), timeout);
-		})),
 		setupCopy(element, text, successMsg = "✓ Copied!") {
 			let timer;
-			element.addEventListener("click", (async () => {
+			element.addEventListener("click", async () => {
 				try {
 					await navigator.clipboard.writeText(text);
 				} catch (err) {
@@ -90,94 +49,87 @@
 				element.textContent = successMsg;
 				element.classList.add("is-copied");
 				clearTimeout(timer);
-				timer = setTimeout((() => {
+				timer = setTimeout(() => {
 					element.textContent = element.dataset.origText;
 					element.classList.remove("is-copied");
-				}), 1500);
-			}));
+				}, 1500);
+			});
 		},
-		escapeHtml: str => String(str ?? "").replace(/[&<>"']/g, (ch => ({
-			"&": "&amp;",
-			"<": "&lt;",
-			">": "&gt;",
-			'"': "&quot;",
-			"'": "&#039;"
-		}[ch]))),
-		escapeRegExp: str => String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 	};
-	const { $, $$ } = Utils;
+	const { $ } = Utils;
 	// ============================================================================
-	// SECTION 4: TAG INSPECTOR MODULE (TagInspector)
+	// SECTION 3: TAG INSPECTOR MODULE (TagInspector)
 	// ============================================================================
-    const TagInspector = {
-        CONFIG: {
-            GTM: {
-                prio: 1,
-                label: "GTM ICS ↗",
-                bg: "rgba(224, 242, 254, 0.6)",
-                border: "rgba(186, 230, 253, 0.8)",
-                color: "#0369a1",
-            },
-            G: {
-                prio: 2,
-                label: "GA4 ICS ↗",
-                bg: "rgba(254, 249, 195, 0.6)",
-                border: "rgba(254, 240, 138, 0.8)",
-                color: "#854d0e",
-            },
-            AW: {
-                prio: 3,
-                label: "ADS ICS ↗",
-                bg: "rgba(220, 252, 231, 0.6)",
-                border: "rgba(187, 247, 208, 0.8)",
-                color: "#166534",
-            },
-            DEF: {
-                prio: 4,
-                label: "Open ↗",
-                bg: "rgba(243, 244, 246, 0.6)",
-                border: "rgba(229, 231, 235, 0.8)",
-                color: "#374151",
-            },
-        },
-        scanTags() {
-            const set = new Set();
-            const scan = (s) =>
-                s
-                    ?.match(/\b(GTM-[A-Z0-9]{4,10}|G-[A-Z0-9]{6,12}|AW-\d+)\b/g)
-                    ?.forEach((t) => set.add(t));
-            for (const s of document.scripts) scan(s.outerHTML);
-            performance
-                ?.getEntriesByType?.("resource")
-                .forEach((r) => scan(r.name));
-            const prio = (t) => TagInspector.CONFIG[t.split("-")[0]]?.prio ?? 4;
-            return [...set].sort(
-                (a, b) => prio(a) - prio(b) || a.localeCompare(b),
-            );
-        },
-        init() {
-            const tags = TagInspector.scanTags();
-            $("#apple-gtag-overlay")?.remove();
-            $("#ti-styles")?.remove();
-            if (!$("#ti-font")) {
-                const fontLink = document.createElement("link");
-                fontLink.id = "ti-font";
-                fontLink.rel = "stylesheet";
-                fontLink.href =
-                    "https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap";
-                (document.head || document.documentElement).appendChild(fontLink);
-            }
+	const TagInspector = {
+		CONFIG: {
+			GTM: {
+				prio: 1,
+				label: "GTM ICS ↗",
+				bg: "rgba(224, 242, 254, 0.6)",
+				border: "rgba(186, 230, 253, 0.8)",
+				color: "#0369a1",
+			},
+			G: {
+				prio: 2,
+				label: "GA4 ICS ↗",
+				bg: "rgba(254, 249, 195, 0.6)",
+				border: "rgba(254, 240, 138, 0.8)",
+				color: "#854d0e",
+			},
+			AW: {
+				prio: 3,
+				label: "ADS ICS ↗",
+				bg: "rgba(220, 252, 231, 0.6)",
+				border: "rgba(187, 247, 208, 0.8)",
+				color: "#166534",
+			},
+			DEF: {
+				prio: 4,
+				label: "Open ↗",
+				bg: "rgba(243, 244, 246, 0.6)",
+				border: "rgba(229, 231, 235, 0.8)",
+				color: "#374151",
+			},
+		},
+		scanTags() {
+			const set = new Set();
+			const scan = (s) =>
+				s
+					?.match(/\b(GTM-[A-Z0-9]{4,10}|G-[A-Z0-9]{6,12}|AW-\d+)\b/g)
+					?.forEach((t) => set.add(t));
+			for (const s of document.scripts) scan(s.outerHTML);
+			performance
+				?.getEntriesByType?.("resource")
+				.forEach((r) => scan(r.name));
+			const prio = (t) => TagInspector.CONFIG[t.split("-")[0]]?.prio ?? 4;
+			return [...set].sort(
+				(a, b) => prio(a) - prio(b) || a.localeCompare(b),
+			);
+		},
+		init() {
+			window.__TDCX_FEATURE__ = "TagInspector";
+			const tags = TagInspector.scanTags();
+			$("#apple-gtag-overlay")?.remove();
+			$("#ti-styles")?.remove();
+			if (!$("#ti-font")) {
+				const fontLink = document.createElement("link");
+				fontLink.id = "ti-font";
+				fontLink.rel = "stylesheet";
+				fontLink.href =
+					"https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap";
+				(document.head || document.documentElement).appendChild(fontLink);
+			}
 
-            const host = document.createElement("ti-overlay");
-            host.id = "apple-gtag-overlay";
-            host.style.cssText =
-                "all:initial !important;position:fixed !important;inset:0 !important;width:100vw !important;height:100vh !important;z-index:2147483647 !important;display:block !important;margin:0 !important;padding:0 !important;border:0 !important;background:transparent !important;pointer-events:auto !important;";
-            (document.documentElement || document.body).appendChild(host);
-            onTeardown(() => host.remove());
+			const host = document.createElement("ti-overlay");
+			host.id = "apple-gtag-overlay";
+			host.style.cssText =
+				"all:initial !important;position:fixed !important;inset:0 !important;width:100vw !important;height:100vh !important;z-index:2147483647 !important;display:block !important;margin:0 !important;padding:0 !important;border:0 !important;background:transparent !important;pointer-events:auto !important;";
+			(document.documentElement || document.body).appendChild(host);
+			onTeardown(() => host.remove());
 
-            const shadow = host.attachShadow({ mode: "open" });
-            const styleEl = document.createElement("style");
-            styleEl.textContent = `
+			const shadow = host.attachShadow({ mode: "open" });
+			const styleEl = document.createElement("style");
+			styleEl.textContent = `
                 :host {
                     all: initial !important;
                     position: fixed !important;
@@ -398,93 +350,102 @@
                 }
                 .ti-close:active { transform: scale(0.96) !important; }
             `;
-            shadow.appendChild(styleEl);
+			shadow.appendChild(styleEl);
 
-            const overlay = Utils.createEl("div", {
-                className: "ti-mask",
-                parent: shadow,
-                onClick: (e) => e.target === overlay && host.remove(),
-            });
-            const modal = Utils.createEl("div", {
-                className: "ti-modal",
-                parent: overlay,
-            });
-            const container = Utils.createEl("div", {
-                className: "ti-body",
-                parent: modal,
-            });
-            if (!tags.length)
-                Utils.createEl("div", {
-                    className: "ti-empty",
-                    parent: container,
-                    text: "No Google Tags found on this page.",
-                });
-            else {
-                const table = Utils.createEl("table", {
-                    parent: container,
-                    html: "<thead><tr><th>Tag ID</th><th>Action</th></tr></thead>",
-                });
-                const tbody = Utils.createEl("tbody", { parent: table });
-                tags.forEach((tag) => {
-                    const prefix = tag.split("-")[0];
-                    const meta =
-                        TagInspector.CONFIG[prefix] || TagInspector.CONFIG.DEF;
-                    const row = Utils.createEl("tr", {
-                        className: "ti-row",
-                        parent: tbody,
-                    });
-                    const tdTag = Utils.createEl("td", { parent: row });
-                    const tagBtn = Utils.createEl("button", {
-                        parent: tdTag,
-                        className: "ti-tag",
-                        text: tag,
-                        title: "Click to copy",
-                        style: `color: ${meta.color} !important; background-color: ${meta.bg} !important; border: 1px solid ${meta.border} !important;`,
-                    });
-                    Utils.setupCopy(tagBtn, tag);
-                    const tdAction = Utils.createEl("td", { parent: row });
-                    Utils.createEl("button", {
-                        parent: tdAction,
-                        className: "ti-btn",
-                        text: meta.label,
-                        onClick: () =>
-                            window.open(
-                                prefix === "AW"
-                                    ? `https://adwords.corp.google.com/aw_internalops/go?conversiontrackingid=${tag.slice(3)}`
-                                    : `https://tagmanager-ics.corp.google.com/home?q=${encodeURIComponent(tag)}`,
-                                "_blank",
-                            ),
-                    });
-                });
-            }
-            const footer = Utils.createEl("div", {
-                className: "ti-footer",
-                parent: modal,
-            });
-            Utils.createEl("button", {
-                parent: footer,
-                className: "ti-gear",
-                text: "Gearloose ↗",
-                onClick: () =>
-                    window.open(
-                        `https://gearloose.corp.google.com/#/search?q=${encodeURIComponent(location.host)}&tab=merchants`,
-                        "_blank",
-                    ),
-            });
-            Utils.createEl("button", {
-                parent: footer,
-                className: "ti-close",
-                text: "Close",
-                onClick: () => host.remove(),
-            });
-        },
-    };
+			const overlay = Utils.createEl("div", {
+				className: "ti-mask",
+				parent: shadow,
+				onClick: (e) => e.target === overlay && G.teardown(),
+			});
+			const modal = Utils.createEl("div", {
+				className: "ti-modal",
+				parent: overlay,
+			});
+			const container = Utils.createEl("div", {
+				className: "ti-body",
+				parent: modal,
+			});
+			if (!tags.length)
+				Utils.createEl("div", {
+					className: "ti-empty",
+					parent: container,
+					text: "No Google Tags found on this page.",
+				});
+			else {
+				const table = Utils.createEl("table", { parent: container });
+				const thead = Utils.createEl("thead", { parent: table });
+				const headRow = Utils.createEl("tr", { parent: thead });
+				Utils.createEl("th", { parent: headRow, text: "Tag ID" });
+				Utils.createEl("th", { parent: headRow, text: "Action" });
+				const tbody = Utils.createEl("tbody", { parent: table });
+				tags.forEach((tag) => {
+					const prefix = tag.split("-")[0];
+					const meta =
+						TagInspector.CONFIG[prefix] || TagInspector.CONFIG.DEF;
+					const row = Utils.createEl("tr", {
+						className: "ti-row",
+						parent: tbody,
+					});
+					const tdTag = Utils.createEl("td", { parent: row });
+					const tagBtn = Utils.createEl("button", {
+						parent: tdTag,
+						className: "ti-tag",
+						text: tag,
+						title: "Click to copy",
+						style: `color: ${meta.color} !important; background-color: ${meta.bg} !important; border: 1px solid ${meta.border} !important;`,
+					});
+					Utils.setupCopy(tagBtn, tag);
+					const tdAction = Utils.createEl("td", { parent: row });
+					Utils.createEl("button", {
+						parent: tdAction,
+						className: "ti-btn",
+						text: meta.label,
+						onClick: () =>
+							window.open(
+								prefix === "AW"
+									? `https://adwords.corp.google.com/aw_internalops/go?conversiontrackingid=${tag.slice(3)}`
+									: `https://tagmanager-ics.corp.google.com/home?q=${encodeURIComponent(tag)}`,
+								"_blank",
+							),
+					});
+				});
+			}
+			const footer = Utils.createEl("div", {
+				className: "ti-footer",
+				parent: modal,
+			});
+			Utils.createEl("button", {
+				parent: footer,
+				className: "ti-gear",
+				text: "Gearloose ↗",
+				onClick: () =>
+					window.open(
+						`https://gearloose.corp.google.com/#/search?q=${encodeURIComponent(location.host)}&tab=merchants`,
+						"_blank",
+					),
+			});
+			Utils.createEl("button", {
+				parent: footer,
+				className: "ti-close",
+				text: "Close",
+				onClick: () => G.teardown(),
+			});
+		},
+	};
 	// ============================================================================
-	// SECTION 10: CONTEXT-AWARE ROUTER & BOOTSTRAP DISPATCHER
+	// SECTION 4: BOOTSTRAP
 	// ============================================================================
-	const pickFeature = () => "chrome-extension:" === location.protocol ? QPlusAutomator : location.host.includes("casemon2.corp") ? Dash : location.host.includes("cases.connect") ? CasesConnect : location.host.includes("adwords.corp") ? AdWords : TagInspector;
-	const start = () => Promise.resolve().then((() => pickFeature().init())).catch((err => console.error("Omnitool error:", err)));
-	"loading" === document.readyState ? document.addEventListener("DOMContentLoaded", start, {
-		once: true
-	}) : start();
+	const start = () => {
+		try {
+			TagInspector.init();
+		} catch (err) {
+			console.error("Omnitool error:", err);
+		}
+	};
+	if (document.readyState === "loading") {
+		document.addEventListener("DOMContentLoaded", start, { once: true });
+		onTeardown(() => document.removeEventListener("DOMContentLoaded", start));
+	} else {
+		start();
+	}
 })();

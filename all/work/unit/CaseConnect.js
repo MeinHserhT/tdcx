@@ -21,6 +21,7 @@
 		lastStrippedAt: 0,
 		qplusCache: [],
 		qplusCrawledAt: 0,
+		extFetchMode: null,
 	};
 
 	// === 2. Utils ===
@@ -799,8 +800,14 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		if (n > 1e14 && n < 4e15) return Math.floor(n / 1000);
 		if (n > 1e11 && n < 4e12) return n;
 		if (n > 1.4e9 && n < 2.6e9) return Math.floor(n * 1000);
-		const d = parseDate(val);
-		return d ? d.getTime() : Date.parse(String(val)) || 0;
+		const s = String(val);
+		if (/^\s*\d{1,2}[/-]\d{1,2}[/-]\d{4}\b/.test(s)) {
+			const d = parseDate(s);
+			if (d) return d.getTime();
+		}
+		const parsed = Date.parse(s);
+		if (Number.isFinite(parsed)) return parsed;
+		return parseDate(s)?.getTime() || 0;
 	};
 
 	const extSend = (payload, ms = 2000) => {
@@ -848,9 +855,30 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			const v = r.data ?? r.rawText ?? r.raw ?? r.json ?? r.body ?? r.text ?? r.content ?? r.result ?? r.response;
 			return v != null && v !== "" ? (typeof v === "string" ? v : JSON.stringify(v)) : null;
 		};
-		const out = await extSend({ action: "FETCH_DATA_FROM_WEB", apiUrl: url, method: "POST", headers, body, dataType: "text", responseType: "text" }, ms);
+		const fetchWeb = () =>
+			extSend({ action: "FETCH_DATA_FROM_WEB", apiUrl: url, method: "POST", headers, body, dataType: "text", responseType: "text" }, ms);
+		const fetchApi = () =>
+			extSend({ type: "FETCH_API", url, options: { method: "POST", headers, body } }, ms);
+		if (state.extFetchMode === "web") {
+			const out = await fetchWeb();
+			return out.connected ? pick(out.res) : null;
+		}
+		if (state.extFetchMode === "api") {
+			const out = await fetchApi();
+			return out.connected ? pick(out.res) : null;
+		}
+		const out = await fetchWeb();
 		if (!out.connected) return null;
-		return pick(out.res) ?? pick((await extSend({ type: "FETCH_API", url, options: { method: "POST", headers, body } }, ms)).res);
+		const webText = pick(out.res);
+		if (webText != null) {
+			state.extFetchMode = "web";
+			return webText;
+		}
+		if (state.extFetchMode === "web") return null;
+		const apiOut = await fetchApi();
+		const apiText = apiOut.connected ? pick(apiOut.res) : null;
+		if (apiText != null) state.extFetchMode = "api";
+		return apiText;
 	};
 
 	const parseGaugeChunks = (rawText) => {
@@ -888,11 +916,11 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			meta.reduce((acc, v) => acc || (typeof v === "string" ? CASE_ID_RE.exec(v)?.[1] : ""), "") ||
 			CASE_ID_RE.exec(JSON.stringify(entry[1] || ""))?.[1] ||
 			"";
-		const ts = parseTsMs(Number(meta[3] || meta[11] || 0));
+		const ts = parseTsMs(meta[3] || meta[11] || 0);
 		return { sampleId, caseId, timestamp: ts, url: `https://gauge.corp.google.com/evaluation/${sampleId}` };
 	};
 
-	const QPLUS_SKIP_KEYS = new Set(["casedata", "gaugeData", "raw", "caseInfo", "caseDetails", "meta", "metadata", "updatedAt", "createdAt", "timestamp", "caseId"]);
+	const QPLUS_SKIP_KEYS = new Set(["casedata", "gaugeData", "raw", "caseInfo", "caseDetails", "meta", "metadata", "updatedAt", "createdAt", "timestamp", "caseId", "evaluations", "samples"]);
 	const upsertQPlus = (map, entry) => {
 		if (!entry?.sampleId) return;
 		const prev = map.get(entry.sampleId);
@@ -933,7 +961,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	};
 
 	// shortcut: live Gauge crawl requires extension gnhkacnhcenacadhaohjdkmkgfikdkoh + gauge_wiz_data; signals needsGaugeVisit when the session is missing or invalid
-	const crawlGaugeLive = async (knownIds) => {
+	const crawlGaugeLive = async (knownIds, targetCaseId = "") => {
 		const wiz = await extGetStore("SESSION_GET", "GET_SESSION_STORAGE", "gauge_wiz_data");
 		if (wiz === undefined) return { items: [], needsGaugeVisit: false };
 		const at = wiz?.SNlM0e || wiz?.atToken || wiz?.at;
@@ -967,15 +995,17 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		const seen = new Set();
 		const candidates = [];
 		for (let i = 0; candidates.length < 40; i++) {
-			let added = false;
+			let hasMore = false;
 			for (const q of queues) {
-				if (i < q.length && !seen.has(q[i])) {
+				if (i >= q.length) continue;
+				hasMore = true;
+				if (!seen.has(q[i])) {
 					seen.add(q[i]);
 					candidates.push(q[i]);
-					added = true;
+					if (candidates.length >= 40) break;
 				}
 			}
-			if (!added) break;
+			if (!hasMore) break;
 		}
 		const toFetch = candidates.filter((id) => !knownIds.has(id)).slice(0, 15);
 		const crawled = [];
@@ -989,7 +1019,13 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					} catch { return null; }
 				}),
 			);
-			for (const e of res) if (e) crawled.push(e);
+			let hitTarget = false;
+			for (const e of res) {
+				if (!e) continue;
+				crawled.push(e);
+				if (targetCaseId && e.caseId === targetCaseId) hitTarget = true;
+			}
+			if (hitTarget) break;
 		}
 		state.qplusCrawledAt = Date.now();
 		if (crawled.length) {
@@ -1025,7 +1061,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		let needsGaugeVisit = false;
 		if (!matches.size && (forceLive || Date.now() - state.qplusCrawledAt > 20000)) {
 			try {
-				const live = await crawlGaugeLive(knownIds);
+				const live = await crawlGaugeLive(knownIds, caseId);
 				needsGaugeVisit = Boolean(live?.needsGaugeVisit);
 				fromCache(live?.items || []);
 			} catch { }
@@ -1273,53 +1309,65 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		);
 	};
 
-	const dispatchHover = (target, types) => {
+	const NON_BUBBLING_HOVER = new Set([
+		"pointerenter",
+		"mouseenter",
+		"pointerleave",
+		"mouseleave",
+	]);
+
+	const dispatchHover = (target, types, stopAt = target) => {
 		const rect = target.getBoundingClientRect();
-		const opts = {
-			bubbles: true,
+		const base = {
 			cancelable: true,
 			view: window,
 			clientX: rect.left + rect.width / 2,
 			clientY: rect.top + rect.height / 2,
 		};
+		const makeEvt = (type, bubbles) => {
+			const Evt =
+				type.startsWith("pointer") && typeof PointerEvent === "function"
+					? PointerEvent
+					: MouseEvent;
+			return new Evt(type, { ...base, bubbles });
+		};
+		const chain = [];
 		for (let n = target; n && n !== document.body; n = n.parentElement) {
-			for (const type of types) {
-				const Evt =
-					type.startsWith("pointer") && typeof PointerEvent === "function"
-						? PointerEvent
-						: MouseEvent;
-				n.dispatchEvent(new Evt(type, opts));
+			chain.push(n);
+			if (n === stopAt) break;
+		}
+		for (const type of types) {
+			if (NON_BUBBLING_HOVER.has(type)) {
+				for (const n of chain) n.dispatchEvent(makeEvt(type, false));
+			} else {
+				target.dispatchEvent(makeEvt(type, true));
 			}
 		}
 	};
 
 	const openFabMenu = async (fab, isMenuOpen) => {
 		const target = $("material-icon i, material-icon", fab) || fab;
+		const stopAt = fab.closest("write-deck") || fab;
 		// Step 1: hover over the "+" trigger
-		dispatchHover(target, [
-			"pointerenter",
-			"pointerover",
-			"mouseenter",
-			"mouseover",
-			"mousemove",
-		]);
+		dispatchHover(
+			target,
+			["pointerenter", "pointerover", "mouseenter", "mouseover", "mousemove"],
+			stopAt,
+		);
 		if (await waitFor(isMenuOpen, 1200).catch(() => null)) return true;
 
 		// Step 2: leave and re-hover in case hover state got stuck
-		dispatchHover(target, [
-			"pointerout",
-			"mouseout",
-			"pointerleave",
-			"mouseleave",
-		]);
+		dispatchHover(
+			target,
+			["pointerout", "mouseout", "pointerleave", "mouseleave"],
+			stopAt,
+		);
 		await sleep(150);
-		dispatchHover(target, [
-			"pointerenter",
-			"pointerover",
-			"mouseenter",
-			"mouseover",
-			"mousemove",
-		]);
+		dispatchHover(
+			target,
+			["pointerenter", "pointerover", "mouseenter", "mouseover", "mousemove"],
+			stopAt,
+		);
 		if (await waitFor(isMenuOpen, 1200).catch(() => null)) return true;
 
 		// Step 3: click fallback if hover still did not expand the menu
@@ -1748,6 +1796,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			parent: document.body,
 			style: `position:fixed;top:${Math.max(8, Math.min(rect.bottom + 4, innerHeight - 280))}px;left:${Math.max(8, Math.min(rect.left, innerWidth - 340))}px;width:320px;max-height:260px;background:#fff;border:1px solid #ccc;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.18);z-index:2147483647;display:flex;flex-direction:column;padding:8px;gap:6px;font-family:sans-serif;font-size:12px;box-sizing:border-box;`,
 		});
+		const rows = [];
 		const search = el("input", {
 			type: "search",
 			placeholder: "Search task types...",
@@ -1755,10 +1804,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			style: "padding:6px 8px;border:1px solid #ddd;border-radius:6px;outline:none;flex-shrink:0;font-size:12px;margin-right:30px;",
 			oninput: () => {
 				const q = search.value.toLowerCase();
-				for (const l of $$("label", list))
-					l.style.display = l.textContent.toLowerCase().includes(q)
-						? "flex"
-						: "none";
+				for (const { lbl, lower } of rows)
+					lbl.style.display = lower.includes(q) ? "flex" : "none";
 			},
 		});
 		el("button", {
@@ -1780,10 +1827,10 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				fontWeight: on ? "700" : "400",
 			});
 		const refreshList = () => {
-			for (const l of $$("label", list)) {
-				const on = current.has(l.textContent.trim());
-				$("input", l).checked = on;
-				paint(l, on);
+			for (const { task, lbl, input } of rows) {
+				const on = current.has(task);
+				input.checked = on;
+				paint(lbl, on);
 			}
 		};
 		const toggle = (t, checked) => {
@@ -1818,7 +1865,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				style: "flex-shrink:0;display:flex;align-items:center;gap:6px;cursor:pointer;padding:4px 6px;border-radius:4px;margin:0;line-height:1.3;",
 			});
 			paint(lbl, current.has(t));
-			el("input", {
+			const input = el("input", {
 				type: "checkbox",
 				checked: current.has(t),
 				parent: lbl,
@@ -1831,6 +1878,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				},
 			});
 			lbl.append(t);
+			rows.push({ task: t, lower: t.toLowerCase(), lbl, input });
 		}
 		search.focus();
 
@@ -1838,8 +1886,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			if (!pop.contains(ev.target) && !target.contains(ev.target))
 				state.closeTaskPop?.();
 		};
-		state.closeTaskPop = () => {
-			if (taskUpdated) {
+		state.closeTaskPop = (skipSave = false) => {
+			if (taskUpdated && !skipSave) {
 				syncCaseTasks(target.textContent);
 				setTimeout(() => visibleOr(SEL.SAVE)?.click(), 100);
 			}
@@ -1995,17 +2043,16 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		const newCard = await clickFabAction(SEL.CREATE_EMAIL);
 		const scope = newCard || document;
 		await waitFor(
-			() =>
-				getVisibleEmailBody(scope) ||
-				getVisibleEmailEditor(scope) ||
-				(!newCard && getVisibleEmailBody()),
+			() => getVisibleEmailBody(scope) || getVisibleEmailEditor(scope),
 			5000,
 		).catch(() => null);
 		const targetBody =
-			getVisibleEmailBody(scope) || getVisibleEmailBody();
+			getVisibleEmailBody(scope) ||
+			(scope !== document ? getVisibleEmailBody() : null);
 		const editor = targetBody
 			? null
-			: getVisibleEmailEditor(scope) || getVisibleEmailEditor();
+			: getVisibleEmailEditor(scope) ||
+				(scope !== document ? getVisibleEmailEditor() : null);
 		if (!targetBody && !editor) return false;
 		const innerHTML = buildEmailInnerHTML(tpl, {
 			...ctx,
@@ -2025,12 +2072,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				const editorRoot =
 					targetBody.closest('[contenteditable="true"]') ||
 					targetBody.parentElement;
-				const parent = targetBody.parentElement;
 				targetBody.outerHTML = toSafeHTML(fullHTML);
-				const nextBody = parent
-					? $(SEL.EMAIL_BODY, parent)
-					: getVisibleEmailBody();
-				fire(editorRoot || nextBody, "beforeinput", "input", "change");
+				fire(editorRoot || getVisibleEmailBody(), "beforeinput", "input", "change");
 			}
 			return true;
 		}
@@ -2166,10 +2209,16 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			if (snipTab) await clickWait(snipTab, 2000);
 			const shots = scrapeScreenshots();
 			const screenshots = (await askAddScreenshots(shots.length)) ? await pickScreenshots(shots) : [];
+			let qplusTimer;
 			const qplusRes = await Promise.race([
 				qplusPromise,
-				sleep(2500).then(() => ({ entry: null, needsGaugeVisit: false })),
-			]);
+				new Promise((r) => {
+					qplusTimer = setTimeout(
+						() => r({ entry: null, needsGaugeVisit: false }),
+						2500,
+					);
+				}),
+			]).finally(() => clearTimeout(qplusTimer));
 			let qplusEntry = qplusRes?.entry || null;
 			if (!qplusEntry && qplusRes?.needsGaugeVisit) {
 				qplusEntry = await promptGaugeVisit(() =>
@@ -2310,23 +2359,28 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			onClick: insertSignature,
 		});
 
+		let autoBusy = false;
 		const autoInsertTick = async () => {
+			if (autoBusy || flupBtn.dataset.busy) return;
 			const visibleNote = getVisibleCaseNote();
-			if (
-				flupBtn.dataset.busy ||
-				(visibleNote && $(SEL.NOTE_ROOT, visibleNote))
-			)
-				return;
-			if (!(await insertNote(buildNoteTemplateHTML(null), false))) return;
-			clearTimeout(state.removeTimer);
-			state.removeTimer = setTimeout(() => {
-				state.removeTimer = null;
-				if (flupBtn.dataset.busy || !state.clickerInterval) return;
-				$(
-					".cdtx__uioncall_control-remove",
-					getVisibleCaseNote() || document,
-				)?.click();
-			}, AUTO_REMOVE_MS);
+			if (visibleNote && $(SEL.NOTE_ROOT, visibleNote)) return;
+			if (!visibleNote && !$$(SEL.WRITE_CARD_FAB).some(isFabVisible)) return;
+			autoBusy = true;
+			try {
+				if (!(await insertNote(buildNoteTemplateHTML(null), false))) return;
+				if (!state.clickerInterval || flupBtn.dataset.busy) return;
+				clearTimeout(state.removeTimer);
+				state.removeTimer = setTimeout(() => {
+					state.removeTimer = null;
+					if (flupBtn.dataset.busy || !state.clickerInterval) return;
+					$(
+						".cdtx__uioncall_control-remove",
+						getVisibleCaseNote() || document,
+					)?.click();
+				}, AUTO_REMOVE_MS);
+			} finally {
+				autoBusy = false;
+			}
 		};
 		const setAuto = (on) => {
 			clearInterval(state.clickerInterval);
@@ -2379,17 +2433,18 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		const panel = buildPanel();
 		const listeners = [
 			["pointerdown", stripDelBtnsOnSubmit],
-			["mousedown", stripDelBtnsOnSubmit],
 			["click", onDocClick],
 		];
 		for (const [type, fn] of listeners)
 			window.addEventListener(type, fn, true);
 		cleanups.push(() => {
 			clearInterval(state.clickerInterval);
+			state.clickerInterval = null;
 			clearTimeout(state.removeTimer);
+			state.removeTimer = null;
 			for (const [type, fn] of listeners)
 				window.removeEventListener(type, fn, true);
-			state.closeTaskPop?.();
+			state.closeTaskPop?.(true);
 			state.closeModal?.();
 			panel.remove();
 			$("#qm-styles")?.remove();
