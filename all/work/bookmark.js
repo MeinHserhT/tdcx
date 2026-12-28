@@ -655,16 +655,9 @@
             else hideUI();
         };
 
-        const showTerminal = (
-            kind,
-            label,
-            delay,
-            ownerToken = null,
-            onDismiss = null,
-        ) => {
+        const showTerminal = (kind, label, delay, ownerToken = null) => {
             if (getActiveEntry()) {
                 syncActive();
-                if (onDismiss) setTimeout(onDismiss, delay);
                 return;
             }
             ensureUI(label, kind);
@@ -673,42 +666,19 @@
                 dismissTimer = null;
                 terminalOwner = null;
                 hideUI();
-                onDismiss?.();
             }, delay);
         };
 
         const dropTask = (token) => {
             const entry = tasks.get(token);
             if (!entry) return null;
-            clearTimeout(entry.timeoutId);
-            entry.timeoutId = null;
             tasks.delete(token);
             return entry;
         };
 
-        const start = (label = "Loading", opts = {}) => {
+        const start = (label = "Loading") => {
             const token = nextToken++;
-            const entry = {
-                label: label || "Loading",
-                active: true,
-                timeoutId: null,
-            };
-
-            if (opts.timeout > 0) {
-                entry.timeoutId = setTimeout(() => {
-                    if (!tasks.has(token)) return;
-                    dropTask(token);
-                    opts.onTimeout?.();
-                    showTerminal(
-                        "warn",
-                        opts.timeoutLabel || `${entry.label} timed out`,
-                        opts.timeoutDelay ?? 2500,
-                        token,
-                        opts.onTimeoutEnd,
-                    );
-                }, opts.timeout);
-            }
-
+            const entry = { label: label || "Loading", active: true };
             tasks.set(token, entry);
             syncActive();
 
@@ -756,7 +726,6 @@
         const warn = (label = "Warning", delay = 2500) =>
             showTerminal("warn", label, delay);
         const clear = () => {
-            for (const entry of tasks.values()) clearTimeout(entry.timeoutId);
             tasks.clear();
             clearDismiss();
             exitingUi?.destroyNow();
@@ -774,68 +743,14 @@
      * MODULE 1: DASH (LM / BAU team status panel)
      * ============================================================ */
     const STATUS = {
-        active: {
-            prio: 1,
-            max: 3600,
-            color: "#1D9A43",
-            track: "rgba(29, 154, 67, 0.22)",
-            overAlert: false,
-        },
-        video: {
-            prio: 2,
-            max: 2700,
-            color: "#9333EA",
-            track: "rgba(147, 51, 234, 0.22)",
-            ico: "9571/9571236",
-            overAlert: true,
-        },
-        phone: {
-            prio: 2.5,
-            max: 2700,
-            color: "#DC2626",
-            track: "rgba(220, 38, 38, 0.22)",
-            ico: "13332/13332839",
-            overAlert: true,
-        },
-        "lunch-break": {
-            prio: 3,
-            max: 3600,
-            color: "#A16207",
-            track: "rgba(161, 98, 7, 0.22)",
-            ico: "1182/1182132",
-            overAlert: true,
-        },
-        email: {
-            prio: 4,
-            max: 900,
-            color: "#0284C7",
-            track: "rgba(2, 132, 199, 0.22)",
-            ico: "7487/7487055",
-            overAlert: true,
-        },
-        "coffee-break": {
-            prio: 5,
-            max: 900,
-            color: "#C2410C",
-            track: "rgba(194, 65, 12, 0.22)",
-            ico: "16108/16108931",
-            overAlert: true,
-        },
-        break: {
-            prio: 6,
-            max: 900,
-            color: "#52525B",
-            track: "rgba(82, 82, 91, 0.22)",
-            ico: "5140/5140652",
-            overAlert: true,
-        },
-        default: {
-            prio: 99,
-            max: 2700,
-            color: "#52525B",
-            track: "rgba(82, 82, 91, 0.22)",
-            overAlert: false,
-        },
+        active: { prio: 1, max: 3600, color: "#1D9A43", track: "rgba(29, 154, 67, 0.22)", overAlert: false },
+        video: { prio: 2, max: 2700, color: "#9333EA", track: "rgba(147, 51, 234, 0.22)", ico: "9571/9571236", overAlert: true },
+        phone: { prio: 2.5, max: 2700, color: "#DC2626", track: "rgba(220, 38, 38, 0.22)", ico: "13332/13332839", overAlert: true },
+        "lunch-break": { prio: 3, max: 3600, color: "#A16207", track: "rgba(161, 98, 7, 0.22)", ico: "1182/1182132", overAlert: true },
+        email: { prio: 4, max: 900, color: "#0284C7", track: "rgba(2, 132, 199, 0.22)", ico: "7487/7487055", overAlert: true },
+        "coffee-break": { prio: 5, max: 900, color: "#C2410C", track: "rgba(194, 65, 12, 0.22)", ico: "16108/16108931", overAlert: true },
+        break: { prio: 6, max: 900, color: "#52525B", track: "rgba(82, 82, 91, 0.22)", ico: "5140/5140652", overAlert: true },
+        default: { prio: 99, max: 2700, color: "#52525B", track: "rgba(82, 82, 91, 0.22)", overAlert: false },
     };
 
     const CHROME_ICONS = {
@@ -885,799 +800,128 @@
     const cardHtml = (key, title) => {
         const pill = (cls, id, tip, lbl) =>
             `<span class="cm-pill ${cls}" id="cnt-${id}-${key}" title="${tip}">${lbl}: 0</span>`;
-        return `
-        <section class="cm-card" id="cm-card-${key}" aria-labelledby="cm-title-${key}" hidden>
-            <div class="cm-head">
-                <div class="cm-head-top">
-                    <h3 id="cm-title-${key}"><span>${title}</span></h3>
-                    <span class="cm-warn-badge" id="cm-health-warn-${key}" role="status" aria-live="polite" title="Fewer than 20% of agents are Active" hidden>${dashSvg("warn", 12)}Low Availability</span>
-                </div>
-                <div class="cm-stats">${pill("badge-act", "act", "Active", "Actv")}<span class="cm-op" aria-hidden="true">+</span>${pill("badge-phn", "phn", "On Phone or Video", "Phn")}<span class="cm-op" aria-hidden="true">+</span>${pill("badge-brk", "brk", "On Break or Other", "Brk")}<span class="cm-op" aria-hidden="true">=</span>${pill("badge-tot", "tot", "Total", "Tot")}</div>
-            </div>
-            <div class="cm-list" id="cm-list-${key}"></div>
-        </section>`;
+        return `<section class="cm-card" id="cm-card-${key}" aria-labelledby="cm-title-${key}" hidden><div class="cm-head"><div class="cm-head-top"><h3 id="cm-title-${key}">${title}</h3><span class="cm-warn-badge" id="cm-health-warn-${key}" role="status" aria-live="polite" title="Fewer than 20% of agents are Active" hidden>${dashSvg("warn", 12)}Low Availability</span></div><div class="cm-stats">${pill("badge-act", "act", "Active", "Actv")}<span class="cm-op" aria-hidden="true">+</span>${pill("badge-phn", "phn", "On Phone or Video", "Phn")}<span class="cm-op" aria-hidden="true">+</span>${pill("badge-brk", "brk", "On Break or Other", "Brk")}<span class="cm-op" aria-hidden="true">=</span>${pill("badge-tot", "tot", "Total", "Tot")}</div></div><div class="cm-list" id="cm-list-${key}"></div></section>`;
     };
 
     const DASH_CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap');
-#cm-root {
-    --cm-bg: #FFFFFF;
-    --cm-bg-subtle: #F4F4F5;
-    --cm-bg-group: #FAFAFA;
-    --cm-border: #D4D4D8;
-    --cm-divider: #E4E4E7;
-    --cm-ink: #18181B;
-    --cm-muted: #52525B;
-    --cm-btn-border: #71717A;
-    --cm-focus: #2563EB;
-    position: fixed;
-    top: 56px;
-    right: 16px;
-    bottom: 16px;
-    z-index: 2147483640;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    justify-content: flex-start;
-    max-width: calc(100vw - 24px);
-    pointer-events: none;
-    font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    font-size: 12px;
-    line-height: 1.35;
-    color: var(--cm-ink);
-    -webkit-font-smoothing: antialiased;
-}
+#cm-root { --cm-bg: #FFFFFF; --cm-bg-subtle: #F4F4F5; --cm-border: #D4D4D8; --cm-divider: #E4E4E7; --cm-ink: #18181B; --cm-muted: #52525B; --cm-btn-border: #71717A; --cm-focus: #2563EB; position: fixed; inset: 0; z-index: 2147483640; display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start; padding: 56px 16px 16px 16px; background-color: rgba(0, 0, 0, 0.45); pointer-events: none; font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 12px; line-height: 1.35; color: var(--cm-ink); -webkit-font-smoothing: antialiased; transition: background-color 140ms ease; }
+#cm-root.is-minimized { background-color: transparent; }
 #cm-root, #cm-root * { box-sizing: border-box; font-family: inherit; }
 #cm-root [hidden] { display: none !important; }
-#cm-root .cm-sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-}
-#cm-root button {
-    font-family: inherit;
-    cursor: pointer;
-    color: inherit;
-}
-#cm-root button:disabled {
-    cursor: not-allowed;
-    opacity: 0.6;
-}
-#cm-root button:focus-visible {
-    outline: 2px solid var(--cm-focus);
-    outline-offset: -2px;
-}
-#cm-root .cm-row:focus-visible {
-    outline: 2px solid var(--cm-focus);
-    outline-offset: 1px;
-}
+#cm-root .cm-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+#cm-root button { cursor: pointer; color: inherit; }
+#cm-root button:disabled { cursor: not-allowed; opacity: 0.6; }
+#cm-root button:focus-visible { outline: 2px solid var(--cm-focus); outline-offset: -2px; }
+#cm-root .cm-row:focus-visible { outline: 2px solid var(--cm-focus); outline-offset: 1px; }
 #cm-root .cm-svg { display: block; flex-shrink: 0; }
-
-#cm-root .cm-wrap {
-    pointer-events: auto;
-    width: min(408px, calc(100vw - 24px));
-    max-height: 100%;
-    background: var(--cm-bg);
-    border: 1px solid var(--cm-border);
-    border-radius: 14px;
-    box-shadow: 0 12px 32px rgba(24, 24, 27, 0.14), 0 2px 6px rgba(24, 24, 27, 0.06);
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    transition: width 180ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-#cm-root .cm-wrap.cm-full {
-    width: min(456px, calc(100vw - 24px));
-}
-
-#cm-root .cm-topbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    padding: 9px 12px;
-    background: var(--cm-bg-subtle);
-    border-bottom: 1px solid var(--cm-divider);
-    flex-shrink: 0;
-}
-#cm-root .cm-brand {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    overflow: hidden;
-}
-#cm-root .cm-live-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: #15803D;
-    flex-shrink: 0;
-}
+#cm-root .cm-wrap { pointer-events: auto; width: min(408px, calc(100vw - 24px)); max-height: 100%; background: var(--cm-bg); border: 1px solid var(--cm-border); border-radius: 14px; box-shadow: 0 12px 32px rgba(24, 24, 27, 0.14), 0 2px 6px rgba(24, 24, 27, 0.06); display: flex; flex-direction: column; overflow: hidden; transition: width 180ms cubic-bezier(0.16, 1, 0.3, 1); }
+#cm-root .cm-wrap.cm-full { width: min(456px, calc(100vw - 24px)); }
+#cm-root .cm-topbar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 9px 12px; background: var(--cm-bg-subtle); border-bottom: 1px solid var(--cm-divider); flex-shrink: 0; }
+#cm-root .cm-brand { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+#cm-root .cm-live-dot { width: 8px; height: 8px; border-radius: 50%; background: #15803D; flex-shrink: 0; }
 #cm-root .cm-live-dot.is-warn { background: #DC2626; }
 #cm-root .cm-live-dot.is-stale { background: #C2410C; }
 #cm-root .cm-live-dot.is-idle { background: #71717A; }
-#cm-root .cm-title {
-    margin: 0;
-    font-size: 15px;
-    font-weight: 700;
-    color: var(--cm-ink);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-#cm-root .cm-updated {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--cm-muted);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-    flex-shrink: 0;
-}
-#cm-root .cm-actions {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    flex-shrink: 0;
-}
-#cm-root .cm-seg {
-    display: inline-flex;
-    align-items: center;
-    height: 28px;
-    padding: 1px;
-    background: #E4E4E7;
-    border: 1px solid var(--cm-btn-border);
-    border-radius: 7px;
-}
-#cm-root .cm-seg-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 24px;
-    padding: 0 7px;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: #3F3F46;
-    font-size: 11px;
-    font-weight: 600;
-    white-space: nowrap;
-    transition: background-color 140ms ease, color 140ms ease;
-}
+#cm-root .cm-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--cm-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#cm-root .cm-updated { font-size: 11px; font-weight: 600; color: var(--cm-muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
+#cm-root .cm-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+#cm-root .cm-seg { display: inline-flex; align-items: center; height: 28px; padding: 1px; background: #E4E4E7; border: 1px solid var(--cm-btn-border); border-radius: 7px; }
+#cm-root .cm-seg-btn { display: inline-flex; align-items: center; justify-content: center; height: 24px; padding: 0 7px; border: 0; border-radius: 5px; background: transparent; color: #3F3F46; font-size: 11px; font-weight: 600; white-space: nowrap; transition: background-color 140ms ease, color 140ms ease; }
 #cm-root .cm-seg-btn:hover { color: #09090B; }
-#cm-root .cm-seg-btn[aria-pressed="true"] {
-    background: #18181B;
-    color: #FFFFFF;
-}
-#cm-root .cm-btn,
-#cm-root .cm-icon-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    height: 28px;
-    background: var(--cm-bg);
-    border: 1px solid var(--cm-btn-border);
-    border-radius: 7px;
-    color: var(--cm-ink);
-    font-size: 11px;
-    font-weight: 600;
-    padding: 0 9px;
-    white-space: nowrap;
-    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
-}
+#cm-root .cm-seg-btn[aria-pressed="true"] { background: #18181B; color: #FFFFFF; }
+#cm-root .cm-btn, #cm-root .cm-icon-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; background: var(--cm-bg); border: 1px solid var(--cm-btn-border); border-radius: 7px; color: var(--cm-ink); font-size: 11px; font-weight: 600; padding: 0 9px; white-space: nowrap; transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease; }
 #cm-root .cm-icon-btn { width: 28px; padding: 0; }
-#cm-root .cm-btn:hover,
-#cm-root .cm-icon-btn:hover {
-    background: #E4E4E7;
-    border-color: #3F3F46;
-}
-#cm-root .cm-btn:active,
-#cm-root .cm-icon-btn:active { background: #D4D4D8; }
-#cm-root .cm-close:hover {
-    background: #FEE2E2;
-    border-color: #DC2626;
-    color: #991B1B;
-}
-
-#cm-root .cm-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 8px 12px;
-    background: #FEE2E2;
-    border-bottom: 1px solid #FCA5A5;
-    color: #991B1B;
-    font-size: 11.5px;
-    font-weight: 600;
-    flex-shrink: 0;
-}
-
-#cm-root .cm-body {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    background: var(--cm-bg-subtle);
-    overflow: hidden;
-}
-#cm-root .cm-state {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 16px 14px;
-    background: var(--cm-bg);
-}
-#cm-root .cm-state-msg {
-    margin: 0;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--cm-muted);
-    line-height: 1.45;
-}
-#cm-root .cm-skel-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    width: 100%;
-}
-#cm-root .cm-skel {
-    height: 44px;
-    border-radius: 10px;
-    background: #F4F4F5;
-    border: 1px solid #E4E4E7;
-}
-
-#cm-root .cm-teams {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 10px;
-    overflow: hidden;
-}
-#cm-root .cm-card {
-    display: flex;
-    flex-direction: column;
-    width: 100%;
-    background: var(--cm-bg);
-    border-radius: 12px;
-    padding: 10px;
-    border: 1px solid var(--cm-divider);
-    min-height: 0;
-    flex: 0 1 auto;
-}
+#cm-root .cm-btn:hover, #cm-root .cm-icon-btn:hover { background: #E4E4E7; border-color: #3F3F46; }
+#cm-root .cm-btn:active, #cm-root .cm-icon-btn:active { background: #D4D4D8; }
+#cm-root .cm-close:hover { background: #FEE2E2; border-color: #DC2626; color: #991B1B; }
+#cm-root .cm-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: #FEE2E2; border-bottom: 1px solid #FCA5A5; color: #991B1B; font-size: 11.5px; font-weight: 600; flex-shrink: 0; }
+#cm-root .cm-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--cm-bg-subtle); overflow: hidden; }
+#cm-root .cm-state { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px 14px; background: var(--cm-bg); }
+#cm-root .cm-state-msg { margin: 0; font-size: 12px; font-weight: 500; color: var(--cm-muted); line-height: 1.45; }
+#cm-root .cm-skel-list { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+#cm-root .cm-skel { height: 44px; border-radius: 10px; background: #F4F4F5; border: 1px solid var(--cm-divider); }
+#cm-root .cm-teams { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px; overflow: hidden; }
+#cm-root .cm-card { display: flex; flex-direction: column; background: var(--cm-bg); border-radius: 12px; padding: 10px; border: 1px solid var(--cm-divider); min-height: 0; flex: 0 1 auto; }
 #cm-root .cm-teams.has-both #cm-card-lm { max-height: 64%; }
-#cm-root .cm-card.cm-warn {
-    border-color: #DC2626;
-    box-shadow: inset 0 0 0 1px rgba(220, 38, 38, 0.25);
-}
-
-#cm-root .cm-head {
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-    margin-bottom: 8px;
-    width: 100%;
-    flex-shrink: 0;
-}
-#cm-root .cm-head-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    width: 100%;
-}
-#cm-root .cm-head h3 {
-    margin: 0;
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--cm-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.6px;
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-#cm-root .cm-warn-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 1px 6px;
-    border-radius: 6px;
-    background: #FEE2E2;
-    border: 1px solid #FCA5A5;
-    color: #B91C1C;
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.4px;
-    white-space: nowrap;
-}
-#cm-root .cm-stats {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-    justify-content: flex-start;
-    align-items: center;
-    width: 100%;
-}
-#cm-root .cm-op {
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--cm-muted);
-    line-height: 1;
-}
-#cm-root .cm-pill {
-    font-size: 10px;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    padding: 2px 7px;
-    border-radius: 9999px;
-    white-space: nowrap;
-    line-height: 1.3;
-}
+#cm-root .cm-card.cm-warn { border-color: #DC2626; box-shadow: inset 0 0 0 1px rgba(220, 38, 38, 0.25); }
+#cm-root .cm-head { display: flex; flex-direction: column; gap: 7px; margin-bottom: 8px; flex-shrink: 0; }
+#cm-root .cm-head-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#cm-root .cm-head h3 { margin: 0; font-size: 11px; font-weight: 700; color: var(--cm-muted); text-transform: uppercase; letter-spacing: 0.6px; }
+#cm-root .cm-warn-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 6px; background: #FEE2E2; border: 1px solid #FCA5A5; color: #B91C1C; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; white-space: nowrap; }
+#cm-root .cm-stats { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+#cm-root .cm-op { font-size: 11px; font-weight: 700; color: var(--cm-muted); line-height: 1; }
+#cm-root .cm-pill { font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 9999px; white-space: nowrap; line-height: 1.3; }
 #cm-root .badge-act { background: #DCFCE7; color: #166534; border: 1px solid #86EFAC; }
 #cm-root .badge-phn { background: #FEE2E2; color: #B91C1C; border: 1px solid #FCA5A5; }
 #cm-root .badge-brk { background: #FFEDD5; color: #9A3412; border: 1px solid #FDBA74; }
-#cm-root .badge-tot { background: #F4F4F5; color: #3F3F46; border: 1px solid #D4D4D8; }
-
-#cm-root .cm-cols {
-    display: flex;
-    width: 100%;
-    gap: 8px;
-    align-items: center;
-    padding: 0 2px 4px 2px;
-    flex-shrink: 0;
-}
+#cm-root .badge-tot { background: #F4F4F5; color: #3F3F46; border: 1px solid var(--cm-border); }
+#cm-root .cm-cols { display: flex; gap: 8px; align-items: center; padding: 0 2px 4px 2px; flex-shrink: 0; }
 #cm-root .col-spacer { width: 62px; min-width: 62px; flex-shrink: 0; }
-#cm-root .col-grid {
-    flex-grow: 1;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 68px 68px 20px;
-    gap: 6px;
-    padding: 0 10px;
-    font-size: 9.5px;
-    font-weight: 700;
-    color: var(--cm-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.4px;
-}
-#cm-root .col-grid span {
-    text-align: center;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
+#cm-root .col-grid { flex-grow: 1; display: grid; grid-template-columns: minmax(0, 1fr) 68px 68px 20px; gap: 6px; padding: 0 10px; font-size: 9.5px; font-weight: 700; color: var(--cm-muted); text-transform: uppercase; letter-spacing: 0.4px; }
+#cm-root .col-grid span { text-align: center; display: flex; align-items: center; justify-content: center; }
 #cm-root .col-grid span:first-child { justify-content: flex-start; }
-
-#cm-root .cm-list {
-    flex: 1 1 auto;
-    overflow-y: auto;
-    overflow-x: hidden;
-    padding: 8px 3px 3px 3px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    border-top: 1px solid var(--cm-divider);
-    width: 100%;
-    min-height: 0;
-    scrollbar-width: thin;
-    scrollbar-color: #A1A1AA transparent;
-}
+#cm-root .cm-list { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; padding: 8px 3px 3px 3px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--cm-divider); min-height: 0; scrollbar-width: thin; scrollbar-color: #A1A1AA transparent; }
 #cm-root .cm-list::-webkit-scrollbar { width: 4px; }
 #cm-root .cm-list::-webkit-scrollbar-track { background: transparent; }
 #cm-root .cm-list::-webkit-scrollbar-thumb { background-color: #A1A1AA; border-radius: 9999px; }
-
-#cm-root .cm-group {
-    display: flex;
-    width: 100%;
-    gap: 8px;
-    align-items: flex-start;
-}
-#cm-root .grp-lbl {
-    flex-shrink: 0;
-    width: 62px;
-    text-align: left;
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 1.25;
-    color: var(--cm-muted);
-    letter-spacing: 0.1px;
-    padding: 4px 2px 4px 6px;
-    border-left: 2px solid var(--cm-border);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    margin-top: 2px;
-}
-#cm-root .grp-stack {
-    flex: 1 1 auto;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-#cm-root .cm-row {
-    appearance: none;
-    -webkit-appearance: none;
-    border: 0;
-    margin: 0;
-    text-align: left;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: 12px;
-    position: relative;
-    z-index: 1;
-    width: 100%;
-    min-width: 0;
-    user-select: none;
-    transition: background-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
-}
-#cm-root .cm-row.is-full {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 68px 68px 20px;
-    gap: 6px;
-    padding: 6px 10px;
-}
-#cm-root .cm-row:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 3px 10px rgba(24, 24, 27, 0.08);
-}
-#cm-root .cm-row:active {
-    transform: translateY(0);
-}
-#cm-root .cm-row.is-me {
-    box-shadow: 0 0 0 1.5px rgba(0, 85, 170, 0.55), 0 2px 8px rgba(0, 85, 170, 0.14);
-}
-#cm-root .cm-row.is-me:hover {
-    box-shadow: 0 0 0 1.5px rgba(0, 85, 170, 0.78), 0 4px 12px rgba(0, 85, 170, 0.2);
-}
-#cm-root .cm-row.is-over {
-    box-shadow: 0 0 0 1.5px rgba(185, 28, 28, 0.65);
-}
-#cm-root .cm-row.is-me.is-over {
-    box-shadow: 0 0 0 1.5px rgba(185, 28, 28, 0.78), 0 2px 8px rgba(0, 85, 170, 0.16);
-}
-#cm-root .cm-row::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: 12px;
-    padding: 1.75px;
-    background: conic-gradient(var(--st-color) var(--progress), var(--st-track) var(--progress));
-    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
-    pointer-events: none;
-    z-index: 2;
-}
-
-#cm-root .row-left {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    flex: 1 1 auto;
-}
-#cm-root .row-av-wrap {
-    position: relative;
-    width: 24px;
-    height: 24px;
-    min-width: 24px;
-    border-radius: 7px;
-    background: #E4E4E7;
-    color: #3F3F46;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 10.5px;
-    font-weight: 700;
-    overflow: hidden;
-    border: 1px solid rgba(24, 24, 27, 0.08);
-    flex-shrink: 0;
-}
-#cm-root .row-avatar {
-    position: absolute;
-    inset: 0;
-    width: 24px;
-    height: 24px;
-    object-fit: cover;
-    display: block;
-}
-#cm-root .row-info {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    overflow: hidden;
-    justify-content: center;
-}
-#cm-root .row-name {
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.1px;
-    color: var(--cm-ink);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
+#cm-root .cm-group { display: flex; gap: 8px; align-items: flex-start; }
+#cm-root .grp-lbl { flex-shrink: 0; width: 62px; text-align: left; font-size: 11px; font-weight: 600; line-height: 1.25; color: var(--cm-muted); letter-spacing: 0.1px; padding: 4px 2px 4px 6px; border-left: 2px solid var(--cm-border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+#cm-root .grp-stack { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+#cm-root .cm-row { appearance: none; -webkit-appearance: none; border: 0; margin: 0; text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; position: relative; z-index: 1; width: 100%; min-width: 0; user-select: none; transition: background-color 140ms ease, box-shadow 140ms ease, transform 140ms ease; }
+#cm-root .cm-row.is-full { display: grid; grid-template-columns: minmax(0, 1fr) 68px 68px 20px; gap: 6px; padding: 6px 10px; }
+#cm-root .cm-row:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(24, 24, 27, 0.08); }
+#cm-root .cm-row:active { transform: translateY(0); }
+#cm-root .cm-row.is-me { box-shadow: 0 0 0 1.5px rgba(0, 85, 170, 0.55), 0 2px 8px rgba(0, 85, 170, 0.14); }
+#cm-root .cm-row.is-me:hover { box-shadow: 0 0 0 1.5px rgba(0, 85, 170, 0.78), 0 4px 12px rgba(0, 85, 170, 0.2); }
+#cm-root .cm-row.is-over { box-shadow: 0 0 0 1.5px rgba(185, 28, 28, 0.65); }
+#cm-root .cm-row.is-me.is-over { box-shadow: 0 0 0 1.5px rgba(185, 28, 28, 0.78), 0 2px 8px rgba(0, 85, 170, 0.16); }
+#cm-root .cm-row::before { content: ""; position: absolute; inset: 0; border-radius: 12px; padding: 1.75px; background: conic-gradient(var(--st-color) var(--progress), var(--st-track) var(--progress)); -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0); -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none; z-index: 2; }
+#cm-root .row-left { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
+#cm-root .row-av-wrap { position: relative; width: 24px; height: 24px; border-radius: 7px; background: #E4E4E7; color: #3F3F46; display: inline-flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; overflow: hidden; border: 1px solid rgba(24, 24, 27, 0.08); flex-shrink: 0; }
+#cm-root .row-avatar { position: absolute; inset: 0; width: 24px; height: 24px; object-fit: cover; display: block; }
+#cm-root .row-info { display: flex; flex-direction: column; min-width: 0; overflow: hidden; justify-content: center; }
+#cm-root .row-name { font-size: 12px; font-weight: 700; letter-spacing: 0.1px; color: var(--cm-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #cm-root .cm-row.is-me .row-name { color: #0055AA; }
-
-#cm-root .row-right {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    text-align: right;
-    flex-shrink: 0;
-}
-#cm-root .row-meta {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    text-align: right;
-}
-#cm-root .row-col {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    text-align: center;
-    min-width: 0;
-}
-#cm-root .row-time,
-#cm-root .row-subtime {
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--cm-ink);
-    font-variant-numeric: tabular-nums;
-    letter-spacing: -0.2px;
-    line-height: 1.25;
-    white-space: nowrap;
-}
-#cm-root .row-subtime {
-    display: block;
-    font-size: 10px;
-    font-weight: 500;
-    color: var(--cm-muted);
-}
-#cm-root .cm-row.is-over .row-time-main {
-    color: #B91C1C;
-    font-weight: 700;
-}
-#cm-root .row-status-line {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin-top: 1px;
-    min-width: 0;
-    max-width: 100%;
-}
-#cm-root .row-status {
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.15px;
-    line-height: 1.2;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--cm-muted);
-}
-#cm-root .row-over-tag {
-    display: inline-flex;
-    align-items: center;
-    padding: 0 4px;
-    border-radius: 4px;
-    background: #FEE2E2;
-    color: #991B1B;
-    font-size: 9.5px;
-    font-weight: 700;
-    line-height: 1.35;
-    white-space: nowrap;
-    flex-shrink: 0;
-}
-#cm-root .row-right img,
-#cm-root .row-ico img {
-    width: 16px;
-    height: 16px;
-    min-width: 16px;
-    max-width: 16px;
-    max-height: 16px;
-    object-fit: contain;
-    display: block;
-    flex-shrink: 0;
-}
-#cm-root .row-ico {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    min-width: 20px;
-    flex-shrink: 0;
-}
-#cm-root .tag-copied {
-    position: absolute;
-    right: 10px;
-    top: 50%;
-    transform: translateY(-50%);
-    z-index: 4;
-    padding: 2px 7px;
-    border-radius: 5px;
-    background: #18181B;
-    color: #FFFFFF;
-    font-size: 10.5px;
-    font-weight: 600;
-    box-shadow: 0 2px 8px rgba(24, 24, 27, 0.22);
-    pointer-events: none;
-}
-
-#cm-root .st-active { background: #EAF9EE; }
-#cm-root .st-active:hover { background: #DCFCE7; }
-#cm-root .st-active .row-status { color: #166534; }
-#cm-root .st-phone { background: #FEF0F0; }
-#cm-root .st-phone:hover { background: #FEE2E2; }
-#cm-root .st-phone .row-status { color: #B91C1C; }
-#cm-root .st-video { background: #F6EEFF; }
-#cm-root .st-video:hover { background: #EDE9FE; }
-#cm-root .st-video .row-status { color: #6B21A8; }
-#cm-root .st-email { background: #EBF5FF; }
-#cm-root .st-email:hover { background: #DBEAFE; }
-#cm-root .st-email .row-status { color: #0369A1; }
-#cm-root .st-coffee-break { background: #FFF4E6; }
-#cm-root .st-coffee-break:hover { background: #FFEDD5; }
-#cm-root .st-coffee-break .row-status { color: #9A3412; }
-#cm-root .st-lunch-break { background: #FEFCE8; }
-#cm-root .st-lunch-break:hover { background: #FEF9C3; }
-#cm-root .st-lunch-break .row-status { color: #854D0E; }
-#cm-root .st-break { background: #F4F4F5; }
-#cm-root .st-break:hover { background: #E4E4E7; }
-#cm-root .st-break .row-status { color: #3F3F46; }
-
-#cm-root .cm-footer {
-    padding: 6px 12px;
-    background: var(--cm-bg-group);
-    border-top: 1px solid var(--cm-divider);
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--cm-muted);
-    line-height: 1.35;
-    flex-shrink: 0;
-}
-
-#cm-root .cm-mini {
-    position: fixed;
-    right: 16px;
-    bottom: 16px;
-    z-index: 2147483641;
-    pointer-events: auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    height: 36px;
-    padding: 0 12px;
-    background: var(--cm-bg);
-    border: 1px solid var(--cm-btn-border);
-    border-radius: 9999px;
-    box-shadow: 0 8px 24px rgba(24, 24, 27, 0.14), 0 1px 3px rgba(24, 24, 27, 0.08);
-    color: var(--cm-ink);
-    font-size: 12px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
-#cm-root .cm-mini:hover {
-    background: #F4F4F5;
-    border-color: #3F3F46;
-}
+#cm-root .row-right { position: relative; z-index: 1; display: flex; align-items: center; gap: 6px; text-align: right; flex-shrink: 0; }
+#cm-root .row-meta { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
+#cm-root .row-col { position: relative; z-index: 1; display: flex; flex-direction: column; justify-content: center; text-align: center; min-width: 0; }
+#cm-root .row-time, #cm-root .row-subtime { font-size: 11.5px; font-weight: 600; color: var(--cm-ink); font-variant-numeric: tabular-nums; letter-spacing: -0.2px; line-height: 1.25; white-space: nowrap; }
+#cm-root .row-subtime { display: block; font-size: 10px; font-weight: 500; color: var(--cm-muted); }
+#cm-root .cm-row.is-over .row-time-main { color: #B91C1C; font-weight: 700; }
+#cm-root .row-status-line { display: inline-flex; align-items: center; gap: 4px; margin-top: 1px; min-width: 0; max-width: 100%; }
+#cm-root .row-status { font-size: 10px; font-weight: 700; letter-spacing: 0.15px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--cm-muted); }
+#cm-root .row-over-tag { display: inline-flex; align-items: center; padding: 0 4px; border-radius: 4px; background: #FEE2E2; color: #991B1B; font-size: 9.5px; font-weight: 700; line-height: 1.35; white-space: nowrap; flex-shrink: 0; }
+#cm-root .row-right img, #cm-root .row-ico img { width: 16px; height: 16px; object-fit: contain; display: block; flex-shrink: 0; }
+#cm-root .row-ico { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 20px; flex-shrink: 0; }
+#cm-root .tag-copied { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); z-index: 4; padding: 2px 7px; border-radius: 5px; background: #18181B; color: #FFFFFF; font-size: 10.5px; font-weight: 600; box-shadow: 0 2px 8px rgba(24, 24, 27, 0.22); pointer-events: none; }
+#cm-root .st-active { background: #EAF9EE; } #cm-root .st-active:hover { background: #DCFCE7; } #cm-root .st-active .row-status { color: #166534; }
+#cm-root .st-phone { background: #FEF0F0; } #cm-root .st-phone:hover { background: #FEE2E2; } #cm-root .st-phone .row-status { color: #B91C1C; }
+#cm-root .st-video { background: #F6EEFF; } #cm-root .st-video:hover { background: #EDE9FE; } #cm-root .st-video .row-status { color: #6B21A8; }
+#cm-root .st-email { background: #EBF5FF; } #cm-root .st-email:hover { background: #DBEAFE; } #cm-root .st-email .row-status { color: #0369A1; }
+#cm-root .st-coffee-break { background: #FFF4E6; } #cm-root .st-coffee-break:hover { background: #FFEDD5; } #cm-root .st-coffee-break .row-status { color: #9A3412; }
+#cm-root .st-lunch-break { background: #FEFCE8; } #cm-root .st-lunch-break:hover { background: #FEF9C3; } #cm-root .st-lunch-break .row-status { color: #854D0E; }
+#cm-root .st-break { background: #F4F4F5; } #cm-root .st-break:hover { background: #E4E4E7; } #cm-root .st-break .row-status { color: #3F3F46; }
+#cm-root .cm-mini { position: fixed; right: 16px; bottom: 16px; z-index: 2147483641; pointer-events: auto; display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; background: var(--cm-bg); border: 1px solid var(--cm-btn-border); border-radius: 9999px; box-shadow: 0 8px 24px rgba(24, 24, 27, 0.14), 0 1px 3px rgba(24, 24, 27, 0.08); color: var(--cm-ink); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#cm-root .cm-mini:hover { background: #F4F4F5; border-color: #3F3F46; }
 #cm-root .cm-mini:active { background: #E4E4E7; }
-#cm-root .cm-mini-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: #15803D;
-    flex-shrink: 0;
-}
-#cm-root .cm-mini-alert {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    padding: 1px 6px;
-    border-radius: 9999px;
-    background: #FEE2E2;
-    color: #991B1B;
-    font-size: 11px;
-    font-weight: 700;
-}
-#cm-root .cm-mini-alert.is-stale {
-    background: #FFEDD5;
-    color: #9A3412;
-}
+#cm-root .cm-mini-dot { width: 8px; height: 8px; border-radius: 50%; background: #15803D; flex-shrink: 0; }
+#cm-root .cm-mini-alert { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 9999px; background: #FEE2E2; color: #991B1B; font-size: 11px; font-weight: 700; }
+#cm-root .cm-mini-alert.is-stale { background: #FFEDD5; color: #9A3412; }
 #cm-root .cm-mini-exp { color: var(--cm-muted); }
-
-@media (max-height: 540px) {
-    #cm-root .cm-body { overflow-y: auto; }
-    #cm-root .cm-teams { overflow: visible; flex: 0 0 auto; }
-    #cm-root .cm-teams.has-both #cm-card-lm { max-height: none; }
-    #cm-root .cm-list { max-height: 220px; }
-}
-@media (max-width: 768px) and (min-width: 481px) {
-    #cm-root { top: 48px; right: 12px; bottom: 12px; }
-    #cm-root .cm-wrap { width: min(408px, calc(100vw - 24px)); }
-    #cm-root .cm-wrap.cm-full { width: min(456px, calc(100vw - 24px)); }
-}
-@media (max-width: 480px) {
-    #cm-root {
-        top: 10px;
-        right: 10px;
-        bottom: 10px;
-        left: 10px;
-        max-width: none;
-        align-items: stretch;
-    }
-    #cm-root .cm-wrap,
-    #cm-root .cm-wrap.cm-full { width: 100%; }
-    #cm-root .cm-teams { padding: 8px; gap: 8px; }
-    #cm-root .cm-card { padding: 9px; }
-    #cm-root .cm-mini { right: 10px; bottom: 10px; }
-}
-@media (max-width: 440px) {
-    #cm-root #cm-layout-seg { display: none; }
-    #cm-root .cm-group { flex-direction: column; gap: 4px; }
-    #cm-root .grp-lbl {
-        width: auto;
-        max-width: 100%;
-        margin-top: 0;
-        padding: 1px 0 1px 6px;
-    }
-    #cm-root .grp-stack { width: 100%; }
-}
-@media (max-width: 390px) {
-    #cm-root .cm-updated { display: none; }
-}
-@media (max-width: 340px) {
-    #cm-root .cm-stats { gap: 3px; }
-    #cm-root .cm-pill { padding: 2px 5px; font-size: 9.5px; }
-}
-@media (pointer: coarse) {
-    #cm-root .cm-actions { gap: 6px; }
-    #cm-root .cm-btn,
-    #cm-root .cm-icon-btn,
-    #cm-root .cm-seg { height: 44px; }
-    #cm-root .cm-seg-btn { height: 40px; padding: 0 10px; }
-    #cm-root .cm-icon-btn { width: 44px; }
-    #cm-root .cm-row { min-height: 44px; }
-    #cm-root .cm-mini { height: 44px; padding: 0 14px; }
-}
-@media (prefers-reduced-motion: reduce) {
-    #cm-root, #cm-root * {
-        animation: none !important;
-        transition: none !important;
-    }
-}
+@media (max-height: 540px) { #cm-root .cm-body { overflow-y: auto; } #cm-root .cm-teams { overflow: visible; flex: 0 0 auto; } #cm-root .cm-teams.has-both #cm-card-lm { max-height: none; } #cm-root .cm-list { max-height: 220px; } }
+@media (max-width: 768px) and (min-width: 481px) { #cm-root { padding: 48px 12px 12px 12px; } }
+@media (max-width: 480px) { #cm-root { padding: 10px; align-items: stretch; } #cm-root .cm-wrap, #cm-root .cm-wrap.cm-full { width: 100%; } #cm-root .cm-teams { padding: 8px; gap: 8px; } #cm-root .cm-card { padding: 9px; } #cm-root .cm-mini { right: 10px; bottom: 10px; } }
+@media (max-width: 440px) { #cm-root #cm-layout-seg { display: none; } #cm-root .cm-group { flex-direction: column; gap: 4px; } #cm-root .grp-lbl { width: auto; max-width: 100%; margin-top: 0; padding: 1px 0 1px 6px; } #cm-root .grp-stack { width: 100%; } }
+@media (max-width: 390px) { #cm-root .cm-updated { display: none; } }
+@media (max-width: 340px) { #cm-root .cm-stats { gap: 3px; } #cm-root .cm-pill { padding: 2px 5px; font-size: 9.5px; } }
+@media (pointer: coarse) { #cm-root .cm-actions { gap: 6px; } #cm-root .cm-btn, #cm-root .cm-icon-btn, #cm-root .cm-seg { height: 44px; } #cm-root .cm-seg-btn { height: 40px; padding: 0 10px; } #cm-root .cm-icon-btn { width: 44px; } #cm-root .cm-row { min-height: 44px; } #cm-root .cm-mini { height: 44px; padding: 0 14px; } }
+@media (prefers-reduced-motion: reduce) { #cm-root, #cm-root * { animation: none !important; transition: none !important; } }
 `;
 
     const initDash = async () => {
         const LAYOUT_KEY = "omnitool_dash_layout";
+        const MAX_RERUNS = 3;
         const loadTask = loader.start("Loading Dash");
         let cancelled = false;
         const { wait, cancel: cancelWait } = makeWait();
@@ -1688,8 +932,7 @@
         const me =
             $("[alt='profile photo']")?.src?.match(/photos\/([^/?]+)/)?.[1] ??
             "Unknown";
-        const isAdmin = me.toLowerCase() === "vongoc";
-        let full = !isAdmin;
+        let full = me.toLowerCase() !== "vongoc";
         try {
             const saved = localStorage.getItem(LAYOUT_KEY);
             if (saved === "full") full = true;
@@ -1731,7 +974,7 @@
         const root = document.createElement("div");
         root.id = "cm-root";
         root.innerHTML = toSafeHTML(`
-            <aside class="cm-wrap ${full ? "cm-full" : ""}" id="cm-wrap-shell" role="complementary" aria-label="Team Status Dashboard">
+            <aside class="cm-wrap" id="cm-wrap-shell" role="complementary" aria-label="Team Status Dashboard">
                 <header class="cm-topbar">
                     <div class="cm-brand">
                         <span class="cm-live-dot is-idle" id="cm-live-dot" role="img" aria-label="Status: waiting for agent table" title="Waiting for CaseMon2 agent table"></span>
@@ -1740,8 +983,8 @@
                     </div>
                     <div class="cm-actions">
                         <div class="cm-seg" id="cm-layout-seg" role="group" aria-label="Layout density" hidden>
-                            <button type="button" class="cm-seg-btn" data-layout="compact" aria-pressed="${!full ? "true" : "false"}" title="Compact view (v)">Compact</button>
-                            <button type="button" class="cm-seg-btn" data-layout="full" aria-pressed="${full ? "true" : "false"}" title="Detailed view (v)">Detailed</button>
+                            <button type="button" class="cm-seg-btn" data-layout="compact" aria-pressed="false" title="Compact view (v)">Compact</button>
+                            <button type="button" class="cm-seg-btn" data-layout="full" aria-pressed="false" title="Detailed view (v)">Detailed</button>
                         </div>
                         <button type="button" class="cm-icon-btn" id="cm-minimize" aria-label="Minimize dashboard" title="Minimize (Esc)">${dashSvg("minimize", 14)}</button>
                         <button type="button" class="cm-icon-btn cm-close" id="cm-close" aria-label="Close dashboard" title="Close Dash">${dashSvg("close", 14)}</button>
@@ -1753,7 +996,7 @@
                 </div>
                 <div class="cm-body" id="cm-body">
                     <div class="cm-state" id="cm-state">
-                        <p class="cm-state-msg" id="cm-state-msg">Waiting for CaseMon2 agent table...</p>
+                        <p class="cm-state-msg" id="cm-state-msg">Loading CaseMon2 agent data...</p>
                         <div class="cm-skel-list" id="cm-skel" aria-hidden="true">
                             <div class="cm-skel"></div>
                             <div class="cm-skel"></div>
@@ -1766,7 +1009,6 @@
                         ${cardHtml("bau", "BAU Team Status")}
                     </div>
                 </div>
-                <footer class="cm-footer" id="cm-footer" hidden>Click row to copy · Ring: Active/Lunch&nbsp;60m, Call&nbsp;45m, Email/Break&nbsp;15m · Keys: Esc,&nbsp;v,&nbsp;m</footer>
             </aside>
             <button type="button" class="cm-mini" id="cm-mini-pill" aria-label="Expand Team Status Dashboard" title="Expand Team Status (m)" hidden>
                 <span class="cm-mini-dot" id="cm-mini-dot" aria-hidden="true"></span>
@@ -1789,9 +1031,8 @@
                 : a.statusKey.includes("break")
                   ? capFirst(a.statusKey.split("-")[0])
                   : a.displayStatus;
-        const prio = (a) => (STATUS[a.statusKey] || STATUS.default).prio;
         // Share priority 2 across video/phone so me sorts first inside "On Call".
-        const groupPrio = (a) => (isOnCall(a.statusKey) ? 2 : prio(a));
+        const groupPrio = (a) => (isOnCall(a.statusKey) ? 2 : a.st.prio);
 
         const announce = (msg) => {
             const node = q("#cm-announce");
@@ -1816,27 +1057,20 @@
             const teams = q("#cm-teams");
             const seg = q("#cm-layout-seg");
             const skel = q("#cm-skel");
-            const footer = q("#cm-footer");
             if (!msg) {
                 box.hidden = true;
                 skel.hidden = true;
                 teams.hidden = false;
                 seg.hidden = false;
-                footer.hidden = false;
                 return;
             }
             q("#cm-state-msg").textContent = msg;
             skel.hidden = !loading;
             teams.hidden = true;
             seg.hidden = true;
-            footer.hidden = true;
             const btn = q("#cm-refresh-btn");
-            if (btnText) {
-                btn.textContent = btnText;
-                btn.hidden = false;
-            } else {
-                btn.hidden = true;
-            }
+            btn.hidden = !btnText;
+            if (btnText) btn.textContent = btnText;
             box.hidden = false;
         };
         const syncChrome = () => {
@@ -1890,9 +1124,12 @@
         const syncLayoutBtn = () => {
             q("#cm-wrap-shell").classList.toggle("cm-full", isFullView());
             for (const btn of $$(".cm-seg-btn", root)) {
-                const active =
-                    btn.dataset.layout === (full ? "full" : "compact");
-                btn.setAttribute("aria-pressed", active ? "true" : "false");
+                btn.setAttribute(
+                    "aria-pressed",
+                    btn.dataset.layout === (full ? "full" : "compact")
+                        ? "true"
+                        : "false",
+                );
             }
         };
         const setLayout = (nextFull) => {
@@ -1907,28 +1144,28 @@
         };
         const setMinimized = (next) => {
             minimized = Boolean(next);
+            root.classList.toggle("is-minimized", minimized);
             q("#cm-wrap-shell").hidden = minimized;
             q("#cm-mini-pill").hidden = !minimized;
             (minimized ? q("#cm-mini-pill") : q("#cm-minimize"))?.focus?.();
-            loadTask.reposition();
         };
 
-        const rowAriaLabel = (a, st, isMe, isOver) =>
+        const rowAriaLabel = (a, isMe) =>
             [
                 a.ldap,
                 isMe ? "You" : "",
                 a.displayStatus,
                 `last change ${a.lastChange || "unknown"}`,
                 `in state ${a.inState || "unknown"}`,
-                `limit ${fmtLimit(st.max)}`,
-                isOver ? "overtime" : "",
+                `limit ${fmtLimit(a.st.max)}`,
+                a.isOver ? "overtime" : "",
                 "click to copy LDAP",
             ]
                 .filter(Boolean)
                 .join(", ");
 
-        const rowTitle = (a, st) =>
-            `${a.displayStatus} (${a.lastChange || "0s"} / ${fmtLimit(st.max)} limit). Click to copy LDAP`;
+        const rowTitle = (a) =>
+            `${a.displayStatus} (${a.lastChange || "0s"} / ${fmtLimit(a.st.max)} limit). Click to copy LDAP`;
 
         const renderSection = (agents, suffix) => {
             let act = 0;
@@ -1965,7 +1202,7 @@
                         `${g.label}:${g.rows
                             .map(
                                 (a) =>
-                                    `${a.ldap}\0${a.statusKey}\0${a.displayStatus}\0${a.s1}\0${a.s2}\0${a.img}\0${Boolean((STATUS[a.statusKey] || STATUS.default).overAlert && a.secs >= (STATUS[a.statusKey] || STATUS.default).max) ? 1 : 0}`,
+                                    `${a.ldap}\0${a.statusKey}\0${a.displayStatus}\0${a.s1}\0${a.s2}\0${a.img}\0${a.isOver ? 1 : 0}`,
                             )
                             .join("\x1f")}`,
                 )
@@ -1978,19 +1215,14 @@
                     for (let i = 0; i < agents.length; i++) {
                         const a = agents[i];
                         const rowEl = rowEls[i];
-                        const st = STATUS[a.statusKey] || STATUS.default;
-                        const pct = `${Math.min((a.secs / st.max) * 100, 100).toFixed(1)}%`;
-                        const isOver = Boolean(
-                            st.overAlert && a.secs >= st.max,
-                        );
+                        const pct = `${Math.min((a.secs / a.st.max) * 100, 100).toFixed(1)}%`;
                         if (rowEl.style.getPropertyValue("--progress") !== pct)
                             rowEl.style.setProperty("--progress", pct);
-                        rowEl.classList.toggle("is-over", isOver);
                         rowEl.setAttribute(
                             "aria-label",
-                            rowAriaLabel(a, st, a.ldap === me, isOver),
+                            rowAriaLabel(a, a.ldap === me),
                         );
-                        rowEl.title = rowTitle(a, st);
+                        rowEl.title = rowTitle(a);
                         if (useFull) {
                             const times = $$(".row-time", rowEl);
                             const v0 = a.lastChange || "-";
@@ -2021,18 +1253,14 @@
             for (const g of groups) {
                 const rowsHtml = g.rows
                     .map((a) => {
-                        const st = STATUS[a.statusKey] || STATUS.default;
                         const pct = Math.min(
-                            (a.secs / st.max) * 100,
+                            (a.secs / a.st.max) * 100,
                             100,
                         ).toFixed(1);
-                        const isOver = Boolean(
-                            st.overAlert && a.secs >= st.max,
-                        );
                         const isMe = a.ldap === me;
                         const isAct = a.statusKey === "active";
                         const icons =
-                            (st.ico ? img(st.ico, a.displayStatus) : "") +
+                            (a.st.ico ? img(a.st.ico, a.displayStatus) : "") +
                             (isAct && a.s1 === "busy"
                                 ? img("17720/17720299", "Phone busy")
                                 : "") +
@@ -2044,15 +1272,14 @@
                             : "";
                         const av = `<span class="row-av-wrap" aria-hidden="true">${esc(initialsOf(a.ldap))}${avImg}</span>`;
                         const nm = `<span class="row-name">${esc(a.ldap)}</span>`;
-                        const overBadge = isOver
-                            ? `<span class="row-over-tag">Over</span>`
+                        const overBadge = a.isOver
+                            ? '<span class="row-over-tag">Over</span>'
                             : "";
                         const ds = `<span class="row-status-line"><span class="row-status">${esc(a.displayStatus)}</span>${overBadge}</span>`;
                         const inner = useFull
                             ? `<span class="row-left">${av}<span class="row-info">${nm}${ds}</span></span><span class="row-col"><span class="row-time row-time-main">${esc(a.lastChange || "-")}</span></span><span class="row-col"><span class="row-time">${esc(a.inState || "-")}</span></span><span class="row-ico">${icons}</span>`
                             : `<span class="row-left">${av}${nm}</span><span class="row-right"><span class="row-meta"><span class="row-time row-time-main">${esc(a.lastChange || "-")}</span><span class="row-subtime">(${esc(a.inState || "-")})</span>${ds}</span>${icons}</span>`;
-                        const aria = rowAriaLabel(a, st, isMe, isOver);
-                        return `<button type="button" class="cm-row st-${a.statusKey}${isOver ? " is-over" : ""}${isMe ? " is-me" : ""}${useFull ? " is-full" : ""}" style="--progress: ${pct}%; --st-color: ${st.color}; --st-track: ${st.track};" data-ldap="${esc(a.ldap)}" aria-label="${esc(aria)}" title="${esc(rowTitle(a, st))}">${inner}</button>`;
+                        return `<button type="button" class="cm-row st-${a.statusKey}${a.isOver ? " is-over" : ""}${isMe ? " is-me" : ""}${useFull ? " is-full" : ""}" style="--progress: ${pct}%; --st-color: ${a.st.color}; --st-track: ${a.st.track};" data-ldap="${esc(a.ldap)}" aria-label="${esc(rowAriaLabel(a, isMe))}" title="${esc(rowTitle(a))}">${inner}</button>`;
                     })
                     .join("");
                 html += `<div class="cm-group"><div class="grp-lbl">${esc(g.label)}</div><div class="grp-stack">${rowsHtml}</div></div>`;
@@ -2065,8 +1292,11 @@
         const attachObserver = (node) => {
             observer?.disconnect();
             observer = new MutationObserver(() => {
+                if (isLocating) return;
                 clearTimeout(timer);
-                timer = setTimeout(update, 150);
+                timer = setTimeout(() => {
+                    if (!isLocating) update();
+                }, 150);
             });
             observer.observe(node, {
                 childList: true,
@@ -2084,8 +1314,8 @@
             return true;
         };
 
-        const update = () => {
-            if (!root.isConnected || !syncTarget()) return;
+        const update = (silentEmpty = false) => {
+            if (!root.isConnected || !syncTarget()) return -1;
             try {
                 const agents = $$("tbody tr", target)
                     .map((row) => {
@@ -2113,6 +1343,8 @@
                             .replace(/\s+/g, "-")
                             .replace(/[^a-z0-9-]/g, "");
                         const rawLast = txt(c[9]);
+                        const secs = parseSecs(rawLast);
+                        const st = STATUS[statusKey] || STATUS.default;
                         return {
                             img: $("img", row)?.src || "",
                             ldap: txt(c[1]),
@@ -2120,7 +1352,9 @@
                             lastChange: fmtTime(rawLast),
                             displayStatus,
                             statusKey,
-                            secs: parseSecs(rawLast),
+                            secs,
+                            st,
+                            isOver: Boolean(st.overAlert && secs >= st.max),
                             pool,
                             s1,
                             s2,
@@ -2132,7 +1366,7 @@
                             groupPrio(a) - groupPrio(b) ||
                             groupLabelOf(a).localeCompare(groupLabelOf(b)) ||
                             (b.ldap === me) - (a.ldap === me) ||
-                            prio(a) - prio(b) ||
+                            a.st.prio - b.st.prio ||
                             b.secs - a.secs,
                     );
 
@@ -2156,28 +1390,27 @@
                 clockEl.title = `Last refreshed ${nowClock}`;
                 syncChrome();
                 if (!agents.length) {
-                    setState(
-                        "No LM or BAU agents found in the current CaseMon2 table. Check any active queue filters, then refresh.",
-                        "Refresh",
-                        false,
-                    );
-                } else {
-                    setState("");
+                    if (!silentEmpty) {
+                        setState(
+                            "No LM or BAU agents found in the current CaseMon2 table. Check any active queue filters, then refresh.",
+                            "Refresh",
+                            false,
+                        );
+                    }
+                    return 0;
                 }
+                setState("");
+                return agents.length;
             } catch (e) {
                 console.error("Dash render error:", e);
                 stale = true;
                 syncChrome();
-                setBanner("Could not refresh agent table.");
+                if (!silentEmpty) setBanner("Could not refresh agent table.");
+                return -1;
             }
         };
 
-        const hasReadyRows = () =>
-            syncTarget() &&
-            $$("tbody tr", target).some(
-                (r) => r.querySelectorAll("td").length >= 11,
-            );
-
+        // Retry up to 3 times if CaseMon2 has not rendered the table or LM/BAU rows yet.
         const locateTable = async () => {
             if (isLocating) return false;
             isLocating = true;
@@ -2187,42 +1420,60 @@
             if (bannerRetry) bannerRetry.disabled = true;
             try {
                 setBanner("");
-                setState("Waiting for CaseMon2 agent table...", "", true);
-                clickVideoToggle();
-                target = $(".agent-table-container");
-                for (let i = 0; i < 34 && !target; i++) {
-                    await wait(150);
+                for (let attempt = 0; attempt <= MAX_RERUNS; attempt++) {
                     if (cancelled) return false;
+                    const suffix = attempt
+                        ? ` (retry ${attempt}/${MAX_RERUNS})`
+                        : "";
+                    setState(`Loading CaseMon2 agent data${suffix}...`, "", true);
+                    loadTask.update(
+                        attempt
+                            ? `Retrying Dash (${attempt}/${MAX_RERUNS})`
+                            : "Loading Dash",
+                    );
+
+                    videoToggleClicked = false;
                     clickVideoToggle();
                     target = $(".agent-table-container");
+                    for (let i = 0; i < 16 && !target; i++) {
+                        await wait(150);
+                        if (cancelled) return false;
+                        clickVideoToggle();
+                        target = $(".agent-table-container");
+                    }
+
+                    if (target) {
+                        attachObserver(target);
+                        for (let i = 0; i < 14; i++) {
+                            if (cancelled) return false;
+                            clickVideoToggle();
+                            if (update(true) > 0) return true;
+                            await wait(150);
+                        }
+                        if (!cancelled && update(true) > 0) return true;
+                    }
+
+                    if (attempt < MAX_RERUNS) await wait(800);
                 }
+
+                if (cancelled) return false;
                 if (!target) {
                     console.warn(
-                        "Dash: .agent-table-container not found on this page.",
+                        "Dash: .agent-table-container not found after 3 retries.",
                     );
                     stale = true;
                     syncChrome();
                     setState(
-                        "Agent table not found on this page. Open the CaseMon2 Agents tab, then click Retry.",
+                        "Agent table not found after 3 retries. Open the CaseMon2 Agents tab, then click Retry.",
                         "Retry",
                         false,
                     );
                     loadTask.warn("Agent table not found", 2500);
                     return false;
                 }
-                attachObserver(target);
-                update();
-                if (!hasReadyRows()) {
-                    setState("Waiting for agent rows to load...", "", true);
-                    loadTask.update("Waiting for agent data");
-                    for (let i = 0; i < 20 && !hasReadyRows(); i++) {
-                        await wait(150);
-                        if (cancelled) return false;
-                        clickVideoToggle();
-                    }
-                    if (!cancelled) update();
-                }
-                return true;
+                update(false);
+                loadTask.warn("No LM/BAU agent data found", 2500);
+                return false;
             } finally {
                 isLocating = false;
                 if (refreshBtn?.isConnected) refreshBtn.disabled = false;
@@ -2414,6 +1665,8 @@
                 if (!target || !target.isConnected) {
                     locateTable();
                 } else {
+                    videoToggleClicked = false;
+                    clickVideoToggle();
                     update();
                     announce(`Refreshed at ${fmtClock()}`);
                     const btn = q("#cm-refresh-btn");
@@ -2438,7 +1691,6 @@
 
         window.__TDCX_FEATURE__ = "Dash";
         syncLayoutBtn();
-        loadTask.reposition();
         const found = await locateTable();
         if (found && !cancelled) loadTask.stop();
     };
