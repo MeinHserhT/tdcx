@@ -777,72 +777,76 @@
         active: {
             prio: 1,
             max: 3600,
-            color: "#34C759",
-            track: "rgba(52, 199, 89, 0.15)",
+            color: "#1D9A43",
+            track: "rgba(29, 154, 67, 0.22)",
             overAlert: false,
         },
         video: {
             prio: 2,
             max: 2700,
-            color: "#AF52DE",
-            track: "rgba(175, 82, 222, 0.15)",
+            color: "#9333EA",
+            track: "rgba(147, 51, 234, 0.22)",
             ico: "9571/9571236",
-            anim: "breathe",
             overAlert: true,
         },
         phone: {
             prio: 2.5,
             max: 2700,
-            color: "#FF3B30",
-            track: "rgba(255, 59, 48, 0.15)",
+            color: "#DC2626",
+            track: "rgba(220, 38, 38, 0.22)",
             ico: "13332/13332839",
-            anim: "ring",
             overAlert: true,
         },
         "lunch-break": {
             prio: 3,
             max: 3600,
-            color: "#FFCC00",
-            track: "rgba(255, 204, 0, 0.15)",
+            color: "#A16207",
+            track: "rgba(161, 98, 7, 0.22)",
             ico: "1182/1182132",
-            anim: "bounce-y",
             overAlert: true,
         },
         email: {
             prio: 4,
             max: 900,
-            color: "#0071E3",
-            track: "rgba(0, 113, 227, 0.15)",
+            color: "#0284C7",
+            track: "rgba(2, 132, 199, 0.22)",
             ico: "7487/7487055",
-            anim: "fly",
             overAlert: true,
         },
         "coffee-break": {
             prio: 5,
             max: 900,
-            color: "#FF9500",
-            track: "rgba(255, 149, 0, 0.15)",
+            color: "#C2410C",
+            track: "rgba(194, 65, 12, 0.22)",
             ico: "16108/16108931",
-            anim: "rock",
             overAlert: true,
         },
         break: {
             prio: 6,
             max: 900,
-            color: "#8E8E93",
-            track: "rgba(142, 142, 147, 0.15)",
+            color: "#52525B",
+            track: "rgba(82, 82, 91, 0.22)",
             ico: "5140/5140652",
-            anim: "fade-pulse",
             overAlert: true,
         },
         default: {
             prio: 99,
             max: 2700,
-            color: "#8E8E93",
-            track: "rgba(142, 142, 147, 0.15)",
+            color: "#52525B",
+            track: "rgba(82, 82, 91, 0.22)",
             overAlert: false,
         },
     };
+
+    const CHROME_ICONS = {
+        warn: '<path d="M8 2.2L14 13H2L8 2.2zM8 6.4v2.8M8 11.1h.01"/>',
+        close: '<path d="M4 4l8 8M12 4l-8 8"/>',
+        minimize: '<path d="M3.5 8h9"/>',
+        expand: '<path d="M4.5 10l3.5-3.5L11.5 10"/>',
+    };
+
+    const dashSvg = (name, size = 14) =>
+        `<svg class="cm-svg" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CHROME_ICONS[name] || ""}</svg>`;
 
     const CDN = "https://cdn-icons-png.flaticon.com/512/";
     const fmtTime = (s) =>
@@ -858,122 +862,856 @@
                     ({ h: 3600, m: 60, s: 1 }[m[2].toLowerCase()] || 0),
             0,
         );
+    const fmtLimit = (secs) =>
+        secs >= 3600 && secs % 3600 === 0
+            ? `${secs / 3600}h`
+            : `${Math.round(secs / 60)}m`;
+    const fmtClock = (d = new Date()) =>
+        [d.getHours(), d.getMinutes(), d.getSeconds()]
+            .map((n) => String(n).padStart(2, "0"))
+            .join(":");
     const stateOf = (cell) =>
         (cell?.textContent?.match(/[a-zA-Z\s]+/)?.[0] || "")
             .trim()
             .toLowerCase()
             .replace(/\s+/g, "-");
     const txt = (cell) => cell?.textContent?.trim() || "";
+    const initialsOf = (name) =>
+        String(name || "?")
+            .replace(/[^a-zA-Z0-9]/g, "")
+            .slice(0, 2)
+            .toUpperCase() || "?";
 
-    const cardHtml = (key, title, extra = "") => {
+    const cardHtml = (key, title) => {
         const pill = (cls, id, tip, lbl) =>
             `<span class="cm-pill ${cls}" id="cnt-${id}-${key}" title="${tip}">${lbl}: 0</span>`;
-        return `<div class="cm-card" id="cm-card-${key}"><div class="cm-head"><div class="cm-head-top"><h3><span>${title}</span><span class="cm-warn-txt" id="cm-health-warn-${key}" style="display:none;">⚠️ Low Availability</span></h3>${extra}</div><div class="cm-stats">${pill("badge-act", "act", "Active", "Actv")} + ${pill("badge-phn", "phn", "On Phone", "Phn")} + ${pill("badge-brk", "brk", "On Break", "Brk")} = ${pill("badge-tot", "tot", "Total", "Tot")}</div></div><div class="cm-list" id="cm-list-${key}"></div></div>`;
+        return `
+        <section class="cm-card" id="cm-card-${key}" aria-labelledby="cm-title-${key}" hidden>
+            <div class="cm-head">
+                <div class="cm-head-top">
+                    <h3 id="cm-title-${key}"><span>${title}</span></h3>
+                    <span class="cm-warn-badge" id="cm-health-warn-${key}" role="status" aria-live="polite" title="Fewer than 20% of agents are Active" hidden>${dashSvg("warn", 12)}Low Availability</span>
+                </div>
+                <div class="cm-stats">${pill("badge-act", "act", "Active", "Actv")}<span class="cm-op" aria-hidden="true">+</span>${pill("badge-phn", "phn", "On Phone or Video", "Phn")}<span class="cm-op" aria-hidden="true">+</span>${pill("badge-brk", "brk", "On Break or Other", "Brk")}<span class="cm-op" aria-hidden="true">=</span>${pill("badge-tot", "tot", "Total", "Tot")}</div>
+            </div>
+            <div class="cm-list" id="cm-list-${key}"></div>
+        </section>`;
     };
 
     const DASH_CSS = `
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&display=swap');
-#cm-root, #cm-root * { box-sizing: border-box; font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-#cm-root { position: fixed; height: 100%; width: 100%; top: 0; right: 0; background-color: rgba(0, 0, 0, 0.45); z-index: 9999; display: flex; justify-content: flex-end; align-items: center; padding: 20px; pointer-events: none; font-weight: 700; }
-#cm-root button:focus-visible { outline: 2px solid #0071E3; outline-offset: 2px; }
-#cm-root .cm-wrap { position: relative; pointer-events: auto; width: 100%; max-width: 344px; height: auto; max-height: 95vh; background: rgba(255, 255, 255, 0.88); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border-radius: 20px; box-shadow: 0 16px 40px rgba(0,0,0,0.08), 0 1px 3px rgba(0,0,0,0.02); padding: 16px; border: 1px solid rgba(255, 255, 255, 0.8); color: #1D1D1F; transition: max-width 0.25s cubic-bezier(0.16, 1, 0.3, 1); display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
-#cm-root .cm-wrap.cm-full { max-width: 400px; }
-#cm-root .cm-close { position: absolute; top: 10px; right: 10px; padding: 0; background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(10px); border: 1px solid rgba(0,0,0,0.06); cursor: pointer; z-index: 20; border-radius: 50%; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.08); transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); }
-#cm-root .cm-close:hover { background: #FFFFFF; transform: scale(1.08); }
-#cm-root .cm-close img { width: 11px; height: 11px; opacity: 0.6; }
-#cm-root .cm-card { display: flex; flex-direction: column; width: 100%; background: rgba(255, 255, 255, 0.5); border-radius: 14px; padding: 10px; border: 1px solid rgba(0,0,0,0.05); min-height: 0; height: auto; flex: 0 1 auto; }
-#cm-root #cm-card-bau { max-height: 100%; }
-#cm-root #cm-card-lm { max-height: 70%; }
-#cm-root .cm-head { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; width: 100%; flex-shrink: 0; }
-#cm-root .cm-head-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding-right: 24px; }
-#cm-root .cm-head h3 { margin: 0; font-size: 11px; font-weight: 700; color: #86868B; text-transform: uppercase; letter-spacing: 0.8px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-#cm-root .cm-toggle { display: inline-flex; align-items: center; min-height: 24px; padding: 3px 9px; font-size: 10px; font-weight: 700; cursor: pointer; border: 1px solid rgba(0,0,0,0.1); border-radius: 9999px; background: rgba(255, 255, 255, 0.85); color: #1D1D1F; transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); box-shadow: 0 1px 3px rgba(0,0,0,0.04); white-space: nowrap; }
-#cm-root .cm-toggle:hover { background: #FFFFFF; transform: translateY(-1px); box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
-#cm-root .cm-toggle:active { transform: scale(0.96); }
-#cm-root .cm-stats { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-start; align-items: center; width: 100%; }
-#cm-root .cm-pill { font-size: 9.5px; font-weight: 700; font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 9999px; white-space: nowrap; }
-#cm-root .badge-act { background: rgba(52, 199, 89, 0.12); color: #248A3D; border: 1px solid rgba(52, 199, 89, 0.2); }
-#cm-root .badge-phn { background: rgba(255, 59, 48, 0.12); color: #D70015; border: 1px solid rgba(255, 59, 48, 0.2); }
-#cm-root .badge-brk { background: rgba(255, 149, 0, 0.12); color: #C77000; border: 1px solid rgba(255, 149, 0, 0.2); }
-#cm-root .badge-tot { background: rgba(142, 142, 147, 0.12); color: #636366; border: 1px solid rgba(142, 142, 147, 0.2); }
-#cm-root .cm-card.cm-warn { animation: pulseHealth 2.5s infinite; border-color: rgba(255, 59, 48, 0.6); box-shadow: 0 0 20px rgba(255, 59, 48, 0.2); }
-@keyframes pulseHealth { 0%, 100% { border-color: rgba(0, 0, 0, 0.05); } 50% { border-color: rgba(255, 59, 48, 0.6); } }
-#cm-root .cm-warn-txt { font-size: 9.5px; font-weight: 700; color: #FF3B30; text-transform: uppercase; letter-spacing: 0.5px; }
-#cm-root .cm-cols { display: flex; width: 100%; gap: 8px; align-items: center; padding: 0 2px 4px 2px; box-sizing: border-box; flex-shrink: 0; }
-#cm-root .col-spacer { width: 54px; min-width: 54px; flex-shrink: 0; }
-#cm-root .col-grid { flex-grow: 1; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(56px, auto) minmax(56px, auto) minmax(20px, auto); gap: 6px; padding: 0 10px; font-size: 8.5px; font-weight: 700; color: #86868B; text-transform: uppercase; letter-spacing: 0.4px; }
-#cm-root .col-grid span { text-align: center; display: flex; align-items: center; justify-content: center; }
-#cm-root .cm-list { flex-grow: 1; overflow-y: auto; overflow-x: hidden; padding: 2px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid rgba(0,0,0,0.05); padding-top: 10px; width: 100%; min-height: 0; }
-#cm-root .cm-group { display: flex; width: 100%; gap: 8px; align-items: flex-start; }
-#cm-root .grp-lbl { flex-shrink: 0; width: 54px; text-align: left; font-size: 11px; font-weight: 600; line-height: 1.2; color: #86868B; letter-spacing: 0.2px; padding: 5px 2px; border-left: 2px solid rgba(0,0,0,0.1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; text-transform: none; }
-#cm-root .grp-stack { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-#cm-root .cm-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); box-shadow: 0 2px 6px rgba(0,0,0,0.02); position: relative; background-clip: padding-box; border: 1px solid rgba(255, 255, 255, 0.6); z-index: 1; width: 100%; min-width: 0; }
-#cm-root .cm-row.is-full { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(56px, auto) minmax(56px, auto) minmax(20px, auto); gap: 6px; padding: 6px 10px; }
-#cm-root .cm-row:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
-#cm-root .cm-row.is-me { box-shadow: 0 0 0 1.5px rgba(0, 113, 227, 0.48), 0 2px 8px rgba(0, 113, 227, 0.14); }
-#cm-root .cm-row.is-me:hover { box-shadow: 0 0 0 1.5px rgba(0, 113, 227, 0.65), 0 4px 12px rgba(0, 113, 227, 0.2); }
-#cm-root .cm-row::before { content: ''; position: absolute; inset: 0; border-radius: 12px; padding: 1.5px; margin: -1.5px; background: conic-gradient(var(--st-color) var(--progress), var(--st-track) var(--progress)); -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0); -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none; z-index: -1; }
-@keyframes pulseWarning { 0%, 100% { filter: drop-shadow(0 0 2px var(--st-color)); } 50% { filter: drop-shadow(0 0 8px var(--st-color)); } }
-#cm-root .cm-row.is-over::before { animation: pulseWarning 1.5s infinite ease-in-out; }
-#cm-root .row-left { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; min-width: 0; flex-shrink: 1; }
-#cm-root .row-left span { font-size: 11.5px; letter-spacing: 0.2px; color: #1D1D1F; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#cm-root .row-left .row-name { font-size: 12px; font-weight: 700; }
-#cm-root .cm-row.is-me .row-name { color: #0058B0; }
-#cm-root .row-info { display: flex; flex-direction: column; min-width: 0; overflow: hidden; justify-content: center; }
-#cm-root .row-avatar { width: 24px; height: 24px; min-width: 24px; border-radius: 7px; object-fit: cover; border: 1px solid rgba(0,0,0,0.05); flex-shrink: 0; }
-#cm-root .row-right { position: relative; z-index: 1; display: flex; align-items: center; gap: 6px; text-align: right; flex-shrink: 0; }
-#cm-root .row-meta { display: flex; flex-direction: column; text-align: right; }
-#cm-root .row-col { position: relative; z-index: 1; display: flex; flex-direction: column; justify-content: center; text-align: center; min-width: 0; }
-#cm-root .row-time, #cm-root .row-subtime { font-size: 11.5px; font-weight: 600; color: #1D1D1F; opacity: 0.95; font-variant-numeric: tabular-nums; letter-spacing: -0.2px; line-height: 1.2; white-space: nowrap; }
-#cm-root .row-subtime { display: block; font-size: 9.5px; opacity: 0.72; }
-#cm-root .row-status, #cm-root .row-info .row-status { font-size: 9.5px; font-weight: 600; letter-spacing: 0.25px; display: inline-block; margin-top: 1px; line-height: 1.2; }
-#cm-root .row-info .row-status { font-size: 9px; margin-top: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#cm-root .row-right img, #cm-root .row-ico img { width: 16px; height: 16px; min-width: 16px; max-width: 16px; max-height: 16px; object-fit: contain; opacity: 0.85; display: block; flex-shrink: 0; }
-#cm-root .row-ico { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 20px; flex-shrink: 0; }
-#cm-root .st-active { background: rgba(230, 248, 236, 0.7); } #cm-root .st-active .row-status { color: #248A3D; }
-#cm-root .st-phone { background: rgba(254, 238, 238, 0.7); } #cm-root .st-phone .row-status { color: #D70015; }
-#cm-root .st-video { background: rgba(245, 235, 255, 0.7); } #cm-root .st-video .row-status { color: #8944AB; }
-#cm-root .st-email { background: rgba(230, 242, 255, 0.7); } #cm-root .st-email .row-status { color: #0071E3; }
-#cm-root .st-coffee-break { background: rgba(255, 244, 230, 0.7); } #cm-root .st-coffee-break .row-status { color: #C77000; }
-#cm-root .st-lunch-break { background: rgba(255, 250, 230, 0.7); } #cm-root .st-lunch-break .row-status { color: #A16207; }
-#cm-root .st-break { background: rgba(242, 242, 247, 0.7); } #cm-root .st-break .row-status { color: #636366; }
-#cm-root [animation="breathe"] { animation: breathe 2s infinite ease-in-out; }
-@keyframes breathe { 0%, 100% { transform: scale(1); opacity: 0.8; } 50% { transform: scale(1.15); opacity: 1; } }
-#cm-root [animation="rock"] { animation: rock 3s infinite ease-in-out; transform-origin: bottom center; }
-@keyframes rock { 0%, 100% { transform: rotate(-10deg); } 50% { transform: rotate(10deg); } }
-#cm-root [animation="bounce-y"] { animation: bounce-y 1.5s infinite ease-in-out; }
-@keyframes bounce-y { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
-#cm-root [animation="ring"] { animation: ring 2s infinite ease-in-out; }
-@keyframes ring { 0%, 100% { transform: rotate(0); } 10%, 30%, 50% { transform: rotate(12deg); } 20%, 40%, 60% { transform: rotate(-12deg); } 70% { transform: rotate(0); } }
-#cm-root [animation="fly"] { animation: fly 2.5s infinite ease-in-out; }
-@keyframes fly { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(3px, -3px); } }
-#cm-root [animation="fade-pulse"] { animation: fade-pulse 3s infinite ease-in-out; }
-@keyframes fade-pulse { 0%, 100% { opacity: 0.4; transform: scale(0.95); } 50% { opacity: 1; transform: scale(1.05); } }
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap');
+#cm-root {
+    --cm-bg: #FFFFFF;
+    --cm-bg-subtle: #F4F4F5;
+    --cm-bg-group: #FAFAFA;
+    --cm-border: #D4D4D8;
+    --cm-divider: #E4E4E7;
+    --cm-ink: #18181B;
+    --cm-muted: #52525B;
+    --cm-btn-border: #71717A;
+    --cm-focus: #2563EB;
+    position: fixed;
+    top: 56px;
+    right: 16px;
+    bottom: 16px;
+    z-index: 2147483640;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: flex-start;
+    max-width: calc(100vw - 24px);
+    pointer-events: none;
+    font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 12px;
+    line-height: 1.35;
+    color: var(--cm-ink);
+    -webkit-font-smoothing: antialiased;
+}
+#cm-root, #cm-root * { box-sizing: border-box; font-family: inherit; }
+#cm-root [hidden] { display: none !important; }
+#cm-root .cm-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+#cm-root button {
+    font-family: inherit;
+    cursor: pointer;
+    color: inherit;
+}
+#cm-root button:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+#cm-root button:focus-visible {
+    outline: 2px solid var(--cm-focus);
+    outline-offset: -2px;
+}
+#cm-root .cm-row:focus-visible {
+    outline: 2px solid var(--cm-focus);
+    outline-offset: 1px;
+}
+#cm-root .cm-svg { display: block; flex-shrink: 0; }
+
+#cm-root .cm-wrap {
+    pointer-events: auto;
+    width: min(408px, calc(100vw - 24px));
+    max-height: 100%;
+    background: var(--cm-bg);
+    border: 1px solid var(--cm-border);
+    border-radius: 14px;
+    box-shadow: 0 12px 32px rgba(24, 24, 27, 0.14), 0 2px 6px rgba(24, 24, 27, 0.06);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: width 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+#cm-root .cm-wrap.cm-full {
+    width: min(456px, calc(100vw - 24px));
+}
+
+#cm-root .cm-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 9px 12px;
+    background: var(--cm-bg-subtle);
+    border-bottom: 1px solid var(--cm-divider);
+    flex-shrink: 0;
+}
+#cm-root .cm-brand {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+}
+#cm-root .cm-live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #15803D;
+    flex-shrink: 0;
+}
+#cm-root .cm-live-dot.is-warn { background: #DC2626; }
+#cm-root .cm-live-dot.is-stale { background: #C2410C; }
+#cm-root .cm-live-dot.is-idle { background: #71717A; }
+#cm-root .cm-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--cm-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#cm-root .cm-updated {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--cm-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+#cm-root .cm-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+#cm-root .cm-seg {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding: 1px;
+    background: #E4E4E7;
+    border: 1px solid var(--cm-btn-border);
+    border-radius: 7px;
+}
+#cm-root .cm-seg-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 24px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: #3F3F46;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+#cm-root .cm-seg-btn:hover { color: #09090B; }
+#cm-root .cm-seg-btn[aria-pressed="true"] {
+    background: #18181B;
+    color: #FFFFFF;
+}
+#cm-root .cm-btn,
+#cm-root .cm-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 28px;
+    background: var(--cm-bg);
+    border: 1px solid var(--cm-btn-border);
+    border-radius: 7px;
+    color: var(--cm-ink);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 0 9px;
+    white-space: nowrap;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+#cm-root .cm-icon-btn { width: 28px; padding: 0; }
+#cm-root .cm-btn:hover,
+#cm-root .cm-icon-btn:hover {
+    background: #E4E4E7;
+    border-color: #3F3F46;
+}
+#cm-root .cm-btn:active,
+#cm-root .cm-icon-btn:active { background: #D4D4D8; }
+#cm-root .cm-close:hover {
+    background: #FEE2E2;
+    border-color: #DC2626;
+    color: #991B1B;
+}
+
+#cm-root .cm-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    background: #FEE2E2;
+    border-bottom: 1px solid #FCA5A5;
+    color: #991B1B;
+    font-size: 11.5px;
+    font-weight: 600;
+    flex-shrink: 0;
+}
+
+#cm-root .cm-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--cm-bg-subtle);
+    overflow: hidden;
+}
+#cm-root .cm-state {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 16px 14px;
+    background: var(--cm-bg);
+}
+#cm-root .cm-state-msg {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--cm-muted);
+    line-height: 1.45;
+}
+#cm-root .cm-skel-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+}
+#cm-root .cm-skel {
+    height: 44px;
+    border-radius: 10px;
+    background: #F4F4F5;
+    border: 1px solid #E4E4E7;
+}
+
+#cm-root .cm-teams {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px;
+    overflow: hidden;
+}
+#cm-root .cm-card {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    background: var(--cm-bg);
+    border-radius: 12px;
+    padding: 10px;
+    border: 1px solid var(--cm-divider);
+    min-height: 0;
+    flex: 0 1 auto;
+}
+#cm-root .cm-teams.has-both #cm-card-lm { max-height: 64%; }
+#cm-root .cm-card.cm-warn {
+    border-color: #DC2626;
+    box-shadow: inset 0 0 0 1px rgba(220, 38, 38, 0.25);
+}
+
+#cm-root .cm-head {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    margin-bottom: 8px;
+    width: 100%;
+    flex-shrink: 0;
+}
+#cm-root .cm-head-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+}
+#cm-root .cm-head h3 {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--cm-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+#cm-root .cm-warn-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: #FEE2E2;
+    border: 1px solid #FCA5A5;
+    color: #B91C1C;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    white-space: nowrap;
+}
+#cm-root .cm-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    justify-content: flex-start;
+    align-items: center;
+    width: 100%;
+}
+#cm-root .cm-op {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--cm-muted);
+    line-height: 1;
+}
+#cm-root .cm-pill {
+    font-size: 10px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    padding: 2px 7px;
+    border-radius: 9999px;
+    white-space: nowrap;
+    line-height: 1.3;
+}
+#cm-root .badge-act { background: #DCFCE7; color: #166534; border: 1px solid #86EFAC; }
+#cm-root .badge-phn { background: #FEE2E2; color: #B91C1C; border: 1px solid #FCA5A5; }
+#cm-root .badge-brk { background: #FFEDD5; color: #9A3412; border: 1px solid #FDBA74; }
+#cm-root .badge-tot { background: #F4F4F5; color: #3F3F46; border: 1px solid #D4D4D8; }
+
+#cm-root .cm-cols {
+    display: flex;
+    width: 100%;
+    gap: 8px;
+    align-items: center;
+    padding: 0 2px 4px 2px;
+    flex-shrink: 0;
+}
+#cm-root .col-spacer { width: 62px; min-width: 62px; flex-shrink: 0; }
+#cm-root .col-grid {
+    flex-grow: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 68px 68px 20px;
+    gap: 6px;
+    padding: 0 10px;
+    font-size: 9.5px;
+    font-weight: 700;
+    color: var(--cm-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+}
+#cm-root .col-grid span {
+    text-align: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+#cm-root .col-grid span:first-child { justify-content: flex-start; }
+
+#cm-root .cm-list {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 8px 3px 3px 3px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    border-top: 1px solid var(--cm-divider);
+    width: 100%;
+    min-height: 0;
+    scrollbar-width: thin;
+    scrollbar-color: #A1A1AA transparent;
+}
 #cm-root .cm-list::-webkit-scrollbar { width: 4px; }
 #cm-root .cm-list::-webkit-scrollbar-track { background: transparent; }
-#cm-root .cm-list::-webkit-scrollbar-thumb { background-color: rgba(0,0,0,0.1); border-radius: 10px; }
-@media (prefers-reduced-motion: reduce) { #cm-root [animation], #cm-root .cm-row.is-over::before, #cm-root .cm-card.cm-warn { animation: none !important; } }
-@media (pointer: coarse) { #cm-root .cm-close { width: 44px; height: 44px; top: 4px; right: 4px; } #cm-root .cm-head-top { padding-right: 34px; } #cm-root .cm-toggle { min-height: 44px; padding: 0 12px; } }
-@media screen and (max-width: 480px) { #cm-root { align-items: flex-start; padding: 12px 10px 64px 10px; } #cm-root .cm-wrap { max-height: calc(100vh - 76px); } }
-@media screen and (max-width: 440px) { #cm-root .cm-wrap { padding: 12px; } #cm-root .grp-lbl, #cm-root .col-spacer { display: none !important; } }
-@media screen and (max-width: 320px) { #cm-root .cm-stats { display: none !important; } #cm-root .cm-head h3 { margin-bottom: 0; } }
-@media screen and (max-width: 280px) { #cm-root .row-info { display: none !important; } }
-@media screen and (max-width: 240px) { #cm-root .row-right img, #cm-root .row-ico img { display: none !important; } }
-@media screen and (max-width: 220px) { #cm-root .row-subtime { display: none !important; } }
+#cm-root .cm-list::-webkit-scrollbar-thumb { background-color: #A1A1AA; border-radius: 9999px; }
+
+#cm-root .cm-group {
+    display: flex;
+    width: 100%;
+    gap: 8px;
+    align-items: flex-start;
+}
+#cm-root .grp-lbl {
+    flex-shrink: 0;
+    width: 62px;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--cm-muted);
+    letter-spacing: 0.1px;
+    padding: 4px 2px 4px 6px;
+    border-left: 2px solid var(--cm-border);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 2px;
+}
+#cm-root .grp-stack {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+#cm-root .cm-row {
+    appearance: none;
+    -webkit-appearance: none;
+    border: 0;
+    margin: 0;
+    text-align: left;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 12px;
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    min-width: 0;
+    user-select: none;
+    transition: background-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+#cm-root .cm-row.is-full {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 68px 68px 20px;
+    gap: 6px;
+    padding: 6px 10px;
+}
+#cm-root .cm-row:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 3px 10px rgba(24, 24, 27, 0.08);
+}
+#cm-root .cm-row:active {
+    transform: translateY(0);
+}
+#cm-root .cm-row.is-me {
+    box-shadow: 0 0 0 1.5px rgba(0, 85, 170, 0.55), 0 2px 8px rgba(0, 85, 170, 0.14);
+}
+#cm-root .cm-row.is-me:hover {
+    box-shadow: 0 0 0 1.5px rgba(0, 85, 170, 0.78), 0 4px 12px rgba(0, 85, 170, 0.2);
+}
+#cm-root .cm-row.is-over {
+    box-shadow: 0 0 0 1.5px rgba(185, 28, 28, 0.65);
+}
+#cm-root .cm-row.is-me.is-over {
+    box-shadow: 0 0 0 1.5px rgba(185, 28, 28, 0.78), 0 2px 8px rgba(0, 85, 170, 0.16);
+}
+#cm-root .cm-row::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 12px;
+    padding: 1.75px;
+    background: conic-gradient(var(--st-color) var(--progress), var(--st-track) var(--progress));
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+    z-index: 2;
+}
+
+#cm-root .row-left {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+#cm-root .row-av-wrap {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
+    border-radius: 7px;
+    background: #E4E4E7;
+    color: #3F3F46;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10.5px;
+    font-weight: 700;
+    overflow: hidden;
+    border: 1px solid rgba(24, 24, 27, 0.08);
+    flex-shrink: 0;
+}
+#cm-root .row-avatar {
+    position: absolute;
+    inset: 0;
+    width: 24px;
+    height: 24px;
+    object-fit: cover;
+    display: block;
+}
+#cm-root .row-info {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+    justify-content: center;
+}
+#cm-root .row-name {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.1px;
+    color: var(--cm-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#cm-root .cm-row.is-me .row-name { color: #0055AA; }
+
+#cm-root .row-right {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    text-align: right;
+    flex-shrink: 0;
+}
+#cm-root .row-meta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    text-align: right;
+}
+#cm-root .row-col {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    text-align: center;
+    min-width: 0;
+}
+#cm-root .row-time,
+#cm-root .row-subtime {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--cm-ink);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.2px;
+    line-height: 1.25;
+    white-space: nowrap;
+}
+#cm-root .row-subtime {
+    display: block;
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--cm-muted);
+}
+#cm-root .cm-row.is-over .row-time-main {
+    color: #B91C1C;
+    font-weight: 700;
+}
+#cm-root .row-status-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 1px;
+    min-width: 0;
+    max-width: 100%;
+}
+#cm-root .row-status {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.15px;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--cm-muted);
+}
+#cm-root .row-over-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: #FEE2E2;
+    color: #991B1B;
+    font-size: 9.5px;
+    font-weight: 700;
+    line-height: 1.35;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+#cm-root .row-right img,
+#cm-root .row-ico img {
+    width: 16px;
+    height: 16px;
+    min-width: 16px;
+    max-width: 16px;
+    max-height: 16px;
+    object-fit: contain;
+    display: block;
+    flex-shrink: 0;
+}
+#cm-root .row-ico {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-width: 20px;
+    flex-shrink: 0;
+}
+#cm-root .tag-copied {
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 4;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: #18181B;
+    color: #FFFFFF;
+    font-size: 10.5px;
+    font-weight: 600;
+    box-shadow: 0 2px 8px rgba(24, 24, 27, 0.22);
+    pointer-events: none;
+}
+
+#cm-root .st-active { background: #EAF9EE; }
+#cm-root .st-active:hover { background: #DCFCE7; }
+#cm-root .st-active .row-status { color: #166534; }
+#cm-root .st-phone { background: #FEF0F0; }
+#cm-root .st-phone:hover { background: #FEE2E2; }
+#cm-root .st-phone .row-status { color: #B91C1C; }
+#cm-root .st-video { background: #F6EEFF; }
+#cm-root .st-video:hover { background: #EDE9FE; }
+#cm-root .st-video .row-status { color: #6B21A8; }
+#cm-root .st-email { background: #EBF5FF; }
+#cm-root .st-email:hover { background: #DBEAFE; }
+#cm-root .st-email .row-status { color: #0369A1; }
+#cm-root .st-coffee-break { background: #FFF4E6; }
+#cm-root .st-coffee-break:hover { background: #FFEDD5; }
+#cm-root .st-coffee-break .row-status { color: #9A3412; }
+#cm-root .st-lunch-break { background: #FEFCE8; }
+#cm-root .st-lunch-break:hover { background: #FEF9C3; }
+#cm-root .st-lunch-break .row-status { color: #854D0E; }
+#cm-root .st-break { background: #F4F4F5; }
+#cm-root .st-break:hover { background: #E4E4E7; }
+#cm-root .st-break .row-status { color: #3F3F46; }
+
+#cm-root .cm-footer {
+    padding: 6px 12px;
+    background: var(--cm-bg-group);
+    border-top: 1px solid var(--cm-divider);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--cm-muted);
+    line-height: 1.35;
+    flex-shrink: 0;
+}
+
+#cm-root .cm-mini {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 2147483641;
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 36px;
+    padding: 0 12px;
+    background: var(--cm-bg);
+    border: 1px solid var(--cm-btn-border);
+    border-radius: 9999px;
+    box-shadow: 0 8px 24px rgba(24, 24, 27, 0.14), 0 1px 3px rgba(24, 24, 27, 0.08);
+    color: var(--cm-ink);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+#cm-root .cm-mini:hover {
+    background: #F4F4F5;
+    border-color: #3F3F46;
+}
+#cm-root .cm-mini:active { background: #E4E4E7; }
+#cm-root .cm-mini-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #15803D;
+    flex-shrink: 0;
+}
+#cm-root .cm-mini-alert {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 6px;
+    border-radius: 9999px;
+    background: #FEE2E2;
+    color: #991B1B;
+    font-size: 11px;
+    font-weight: 700;
+}
+#cm-root .cm-mini-alert.is-stale {
+    background: #FFEDD5;
+    color: #9A3412;
+}
+#cm-root .cm-mini-exp { color: var(--cm-muted); }
+
+@media (max-height: 540px) {
+    #cm-root .cm-body { overflow-y: auto; }
+    #cm-root .cm-teams { overflow: visible; flex: 0 0 auto; }
+    #cm-root .cm-teams.has-both #cm-card-lm { max-height: none; }
+    #cm-root .cm-list { max-height: 220px; }
+}
+@media (max-width: 768px) and (min-width: 481px) {
+    #cm-root { top: 48px; right: 12px; bottom: 12px; }
+    #cm-root .cm-wrap { width: min(408px, calc(100vw - 24px)); }
+    #cm-root .cm-wrap.cm-full { width: min(456px, calc(100vw - 24px)); }
+}
+@media (max-width: 480px) {
+    #cm-root {
+        top: 10px;
+        right: 10px;
+        bottom: 10px;
+        left: 10px;
+        max-width: none;
+        align-items: stretch;
+    }
+    #cm-root .cm-wrap,
+    #cm-root .cm-wrap.cm-full { width: 100%; }
+    #cm-root .cm-teams { padding: 8px; gap: 8px; }
+    #cm-root .cm-card { padding: 9px; }
+    #cm-root .cm-mini { right: 10px; bottom: 10px; }
+}
+@media (max-width: 440px) {
+    #cm-root #cm-layout-seg { display: none; }
+    #cm-root .cm-group { flex-direction: column; gap: 4px; }
+    #cm-root .grp-lbl {
+        width: auto;
+        max-width: 100%;
+        margin-top: 0;
+        padding: 1px 0 1px 6px;
+    }
+    #cm-root .grp-stack { width: 100%; }
+}
+@media (max-width: 390px) {
+    #cm-root .cm-updated { display: none; }
+}
+@media (max-width: 340px) {
+    #cm-root .cm-stats { gap: 3px; }
+    #cm-root .cm-pill { padding: 2px 5px; font-size: 9.5px; }
+}
+@media (pointer: coarse) {
+    #cm-root .cm-actions { gap: 6px; }
+    #cm-root .cm-btn,
+    #cm-root .cm-icon-btn,
+    #cm-root .cm-seg { height: 44px; }
+    #cm-root .cm-seg-btn { height: 40px; padding: 0 10px; }
+    #cm-root .cm-icon-btn { width: 44px; }
+    #cm-root .cm-row { min-height: 44px; }
+    #cm-root .cm-mini { height: 44px; padding: 0 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #cm-root, #cm-root * {
+        animation: none !important;
+        transition: none !important;
+    }
+}
 `;
 
     const initDash = async () => {
+        const LAYOUT_KEY = "omnitool_dash_layout";
         const loadTask = loader.start("Loading Dash");
         let cancelled = false;
         const { wait, cancel: cancelWait } = makeWait();
-        const cancelInit = () => {
-            cancelled = true;
-            cancelWait();
-            loadTask.stop();
-        };
-        cleanups.push(cancelInit);
+        let isLocating = false;
+        let refreshTimer = null;
+        let announceTimer = null;
 
+        const me =
+            $("[alt='profile photo']")?.src?.match(/photos\/([^/?]+)/)?.[1] ??
+            "Unknown";
+        const isAdmin = me.toLowerCase() === "vongoc";
+        let full = !isAdmin;
+        try {
+            const saved = localStorage.getItem(LAYOUT_KEY);
+            if (saved === "full") full = true;
+            else if (saved === "compact") full = false;
+        } catch {}
+
+        let minimized = false;
+        let stale = false;
+        let target = null;
+        let observer = null;
+        let timer = null;
+        let heartbeat = null;
         let videoToggleClicked = false;
+        const copyTimers = new Map();
+        const poolSummary = {
+            lm: { act: 0, tot: 0, low: false },
+            bau: { act: 0, tot: 0, low: false },
+        };
+
+        const narrowMQ = window.matchMedia?.("(max-width: 440px)") || null;
+        const isFullView = () => full && !narrowMQ?.matches;
+
         const clickVideoToggle = () => {
             if (videoToggleClicked) return true;
             const btn = $('[aria-selected="false"]');
@@ -982,29 +1720,6 @@
             videoToggleClicked = true;
             return true;
         };
-
-        clickVideoToggle();
-        let target = $(".agent-table-container");
-        for (let i = 0; i < 34 && !target; i++) {
-            await wait(150);
-            if (cancelled) return;
-            clickVideoToggle();
-            target = $(".agent-table-container");
-        }
-        if (!target) {
-            console.warn(
-                "Dash: .agent-table-container not found on this page.",
-            );
-            loadTask.warn("Agent table not found", 2500);
-            return;
-        }
-
-        const me =
-            $("[alt='profile photo']")?.src?.match(/photos\/([^/?]+)/)?.[1] ??
-            "Unknown";
-        const isAdmin = me.toLowerCase() === "vongoc";
-        let full = !isAdmin;
-        const layoutLabel = () => (full ? "Layout: Full" : "Layout: Simple");
 
         $("#cm-styles")?.remove();
         const styleEl = document.createElement("style");
@@ -1015,27 +1730,205 @@
         $("#cm-root")?.remove();
         const root = document.createElement("div");
         root.id = "cm-root";
-        const toggleBtn = isAdmin
-            ? `<button class="cm-toggle" id="cm-layout-toggle" title="Switch layout">${layoutLabel()}</button>`
-            : "";
-        root.innerHTML = toSafeHTML(
-            `<div class="cm-wrap ${full ? "cm-full" : ""}"><button class="cm-close" title="Close"><img src="${CDN}9403/9403346.png" alt="Close"/></button>${cardHtml("lm", "LM Team Status", toggleBtn)}${cardHtml("bau", "BAU Team Status")}</div>`,
-        );
+        root.innerHTML = toSafeHTML(`
+            <aside class="cm-wrap ${full ? "cm-full" : ""}" id="cm-wrap-shell" role="complementary" aria-label="Team Status Dashboard">
+                <header class="cm-topbar">
+                    <div class="cm-brand">
+                        <span class="cm-live-dot is-idle" id="cm-live-dot" role="img" aria-label="Status: waiting for agent table" title="Waiting for CaseMon2 agent table"></span>
+                        <h2 class="cm-title">Team Status</h2>
+                        <span class="cm-updated" id="cm-updated-at" title="Last refreshed">--:--</span>
+                    </div>
+                    <div class="cm-actions">
+                        <div class="cm-seg" id="cm-layout-seg" role="group" aria-label="Layout density" hidden>
+                            <button type="button" class="cm-seg-btn" data-layout="compact" aria-pressed="${!full ? "true" : "false"}" title="Compact view (v)">Compact</button>
+                            <button type="button" class="cm-seg-btn" data-layout="full" aria-pressed="${full ? "true" : "false"}" title="Detailed view (v)">Detailed</button>
+                        </div>
+                        <button type="button" class="cm-icon-btn" id="cm-minimize" aria-label="Minimize dashboard" title="Minimize (Esc)">${dashSvg("minimize", 14)}</button>
+                        <button type="button" class="cm-icon-btn cm-close" id="cm-close" aria-label="Close dashboard" title="Close Dash">${dashSvg("close", 14)}</button>
+                    </div>
+                </header>
+                <div class="cm-banner" id="cm-banner" role="alert" hidden>
+                    <span id="cm-banner-msg"></span>
+                    <button type="button" class="cm-btn" id="cm-banner-retry">Refresh</button>
+                </div>
+                <div class="cm-body" id="cm-body">
+                    <div class="cm-state" id="cm-state">
+                        <p class="cm-state-msg" id="cm-state-msg">Waiting for CaseMon2 agent table...</p>
+                        <div class="cm-skel-list" id="cm-skel" aria-hidden="true">
+                            <div class="cm-skel"></div>
+                            <div class="cm-skel"></div>
+                            <div class="cm-skel"></div>
+                        </div>
+                        <button type="button" class="cm-btn" id="cm-refresh-btn" hidden>Retry</button>
+                    </div>
+                    <div class="cm-teams" id="cm-teams" hidden>
+                        ${cardHtml("lm", "LM Team Status")}
+                        ${cardHtml("bau", "BAU Team Status")}
+                    </div>
+                </div>
+                <footer class="cm-footer" id="cm-footer" hidden>Click row to copy · Ring: Active/Lunch&nbsp;60m, Call&nbsp;45m, Email/Break&nbsp;15m · Keys: Esc,&nbsp;v,&nbsp;m</footer>
+            </aside>
+            <button type="button" class="cm-mini" id="cm-mini-pill" aria-label="Expand Team Status Dashboard" title="Expand Team Status (m)" hidden>
+                <span class="cm-mini-dot" id="cm-mini-dot" aria-hidden="true"></span>
+                <span class="cm-mini-alert" id="cm-mini-alert" hidden>${dashSvg("warn", 12)}<span id="cm-mini-alert-txt">Low</span></span>
+                <span id="cm-mini-text">Team Status</span>
+                <span class="cm-mini-exp" aria-hidden="true">${dashSvg("expand", 13)}</span>
+            </button>
+            <span class="cm-sr-only" id="cm-announce" role="status" aria-live="polite"></span>
+        `);
         document.body.appendChild(root);
 
         const q = (s) => $(s, root);
-        const img = (id, alt, extra = "") =>
-            `<img src="${CDN}${id}.png" alt="${esc(alt)}" loading="lazy"${extra} />`;
+        const img = (id, alt) =>
+            `<img src="${CDN}${id}.png" width="16" height="16" alt="${esc(alt)}" title="${esc(alt)}" loading="lazy" />`;
         const isOnCall = (k) => k === "phone" || k === "video";
+        const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
         const groupLabelOf = (a) =>
             isOnCall(a.statusKey)
                 ? "On Call"
                 : a.statusKey.includes("break")
-                  ? a.statusKey.split("-")[0]
+                  ? capFirst(a.statusKey.split("-")[0])
                   : a.displayStatus;
         const prio = (a) => (STATUS[a.statusKey] || STATUS.default).prio;
         // Share priority 2 across video/phone so me sorts first inside "On Call".
         const groupPrio = (a) => (isOnCall(a.statusKey) ? 2 : prio(a));
+
+        const announce = (msg) => {
+            const node = q("#cm-announce");
+            if (!node) return;
+            clearTimeout(announceTimer);
+            node.textContent = "";
+            announceTimer = setTimeout(() => {
+                if (node.isConnected) node.textContent = msg;
+            }, 20);
+        };
+        const setBanner = (msg = "") => {
+            const b = q("#cm-banner");
+            if (!msg) {
+                b.hidden = true;
+                return;
+            }
+            q("#cm-banner-msg").textContent = msg;
+            b.hidden = false;
+        };
+        const setState = (msg = "", btnText = "", loading = false) => {
+            const box = q("#cm-state");
+            const teams = q("#cm-teams");
+            const seg = q("#cm-layout-seg");
+            const skel = q("#cm-skel");
+            const footer = q("#cm-footer");
+            if (!msg) {
+                box.hidden = true;
+                skel.hidden = true;
+                teams.hidden = false;
+                seg.hidden = false;
+                footer.hidden = false;
+                return;
+            }
+            q("#cm-state-msg").textContent = msg;
+            skel.hidden = !loading;
+            teams.hidden = true;
+            seg.hidden = true;
+            footer.hidden = true;
+            const btn = q("#cm-refresh-btn");
+            if (btnText) {
+                btn.textContent = btnText;
+                btn.hidden = false;
+            } else {
+                btn.hidden = true;
+            }
+            box.hidden = false;
+        };
+        const syncChrome = () => {
+            const anyLow = poolSummary.lm.low || poolSummary.bau.low;
+            const hasAgents = poolSummary.lm.tot + poolSummary.bau.tot > 0;
+            const isIdle = !stale && !anyLow && !hasAgents;
+            const liveDot = q("#cm-live-dot");
+            liveDot.classList.toggle("is-warn", anyLow && !stale);
+            liveDot.classList.toggle("is-stale", stale);
+            liveDot.classList.toggle("is-idle", isIdle);
+            const dotDesc = stale
+                ? "Connection stale"
+                : anyLow
+                  ? "Low availability warning (fewer than 20% active)"
+                  : isIdle
+                    ? "No LM or BAU agents loaded"
+                    : "Live monitoring active";
+            liveDot.setAttribute("aria-label", `Status: ${dotDesc}`);
+            liveDot.title = dotDesc;
+
+            const miniDot = q("#cm-mini-dot");
+            const miniAlert = q("#cm-mini-alert");
+            const miniAlertTxt = q("#cm-mini-alert-txt");
+            if (stale || anyLow) {
+                miniDot.hidden = true;
+                miniAlert.hidden = false;
+                miniAlert.classList.toggle("is-stale", stale);
+                miniAlertTxt.textContent = stale ? "Stale" : "Low";
+            } else {
+                miniDot.hidden = false;
+                miniAlert.hidden = true;
+            }
+
+            const parts = [];
+            if (poolSummary.lm.tot)
+                parts.push(`LM ${poolSummary.lm.act}/${poolSummary.lm.tot}`);
+            if (poolSummary.bau.tot)
+                parts.push(`BAU ${poolSummary.bau.act}/${poolSummary.bau.tot}`);
+            const summary = parts.length ? parts.join(" · ") : "Team Status";
+            q("#cm-mini-text").textContent = summary;
+            const statusSuffix = stale
+                ? ", connection stale"
+                : anyLow
+                  ? ", low availability warning"
+                  : "";
+            q("#cm-mini-pill").setAttribute(
+                "aria-label",
+                `Expand Team Status Dashboard: ${summary}${statusSuffix}`,
+            );
+        };
+        const syncLayoutBtn = () => {
+            q("#cm-wrap-shell").classList.toggle("cm-full", isFullView());
+            for (const btn of $$(".cm-seg-btn", root)) {
+                const active =
+                    btn.dataset.layout === (full ? "full" : "compact");
+                btn.setAttribute("aria-pressed", active ? "true" : "false");
+            }
+        };
+        const setLayout = (nextFull) => {
+            if (full === Boolean(nextFull)) return;
+            full = Boolean(nextFull);
+            try {
+                localStorage.setItem(LAYOUT_KEY, full ? "full" : "compact");
+            } catch {}
+            syncLayoutBtn();
+            update();
+            announce(`Switched to ${full ? "Detailed" : "Compact"} view`);
+        };
+        const setMinimized = (next) => {
+            minimized = Boolean(next);
+            q("#cm-wrap-shell").hidden = minimized;
+            q("#cm-mini-pill").hidden = !minimized;
+            (minimized ? q("#cm-mini-pill") : q("#cm-minimize"))?.focus?.();
+            loadTask.reposition();
+        };
+
+        const rowAriaLabel = (a, st, isMe, isOver) =>
+            [
+                a.ldap,
+                isMe ? "You" : "",
+                a.displayStatus,
+                `last change ${a.lastChange || "unknown"}`,
+                `in state ${a.inState || "unknown"}`,
+                `limit ${fmtLimit(st.max)}`,
+                isOver ? "overtime" : "",
+                "click to copy LDAP",
+            ]
+                .filter(Boolean)
+                .join(", ");
+
+        const rowTitle = (a, st) =>
+            `${a.displayStatus} (${a.lastChange || "0s"} / ${fmtLimit(st.max)} limit). Click to copy LDAP`;
 
         const renderSection = (agents, suffix) => {
             let act = 0;
@@ -1052,6 +1945,7 @@
 
             const tot = agents.length;
             const low = tot > 0 && act / tot < 0.2;
+            poolSummary[suffix] = { act, tot, low };
 
             q(`#cnt-act-${suffix}`).textContent = `Actv: ${act}`;
             q(`#cnt-phn-${suffix}`).textContent = `Phn: ${phn}`;
@@ -1060,25 +1954,24 @@
 
             const card = q(`#cm-card-${suffix}`);
             card.classList.toggle("cm-warn", low);
-            card.style.display = tot ? "flex" : "none";
-            q(`#cm-health-warn-${suffix}`).style.display = low
-                ? "inline"
-                : "none";
+            card.hidden = !tot;
+            q(`#cm-health-warn-${suffix}`).hidden = !low;
 
+            const useFull = isFullView();
             const listEl = q(`#cm-list-${suffix}`);
-            const structKey = `${full ? 1 : 0}|${groups
+            const structKey = `${useFull ? 1 : 0}|${groups
                 .map(
                     (g) =>
                         `${g.label}:${g.rows
                             .map(
                                 (a) =>
-                                    `${a.ldap}\0${a.statusKey}\0${a.displayStatus}\0${a.s1}\0${a.s2}\0${a.img}`,
+                                    `${a.ldap}\0${a.statusKey}\0${a.displayStatus}\0${a.s1}\0${a.s2}\0${a.img}\0${Boolean((STATUS[a.statusKey] || STATUS.default).overAlert && a.secs >= (STATUS[a.statusKey] || STATUS.default).max) ? 1 : 0}`,
                             )
                             .join("\x1f")}`,
                 )
                 .join("\x1e")}`;
 
-            // Patch timers and progress in place so CSS animations and avatars stay smooth.
+            // Patch timers and progress in place so avatars and focus stay steady.
             if (listEl.dataset.structKey === structKey) {
                 const rowEls = $$(".cm-row", listEl);
                 if (rowEls.length === agents.length) {
@@ -1087,13 +1980,18 @@
                         const rowEl = rowEls[i];
                         const st = STATUS[a.statusKey] || STATUS.default;
                         const pct = `${Math.min((a.secs / st.max) * 100, 100).toFixed(1)}%`;
+                        const isOver = Boolean(
+                            st.overAlert && a.secs >= st.max,
+                        );
                         if (rowEl.style.getPropertyValue("--progress") !== pct)
                             rowEl.style.setProperty("--progress", pct);
-                        rowEl.classList.toggle(
-                            "is-over",
-                            Boolean(st.overAlert && a.secs >= st.max),
+                        rowEl.classList.toggle("is-over", isOver);
+                        rowEl.setAttribute(
+                            "aria-label",
+                            rowAriaLabel(a, st, a.ldap === me, isOver),
                         );
-                        if (full) {
+                        rowEl.title = rowTitle(a, st);
+                        if (useFull) {
                             const times = $$(".row-time", rowEl);
                             const v0 = a.lastChange || "-";
                             const v1 = a.inState || "-";
@@ -1102,15 +2000,12 @@
                             if (times[1] && times[1].textContent !== v1)
                                 times[1].textContent = v1;
                         } else {
-                            const timeEl = $(".row-time", rowEl);
+                            const timeEl = $(".row-time-main", rowEl);
                             const subEl = $(".row-subtime", rowEl);
-                            const v0 = `${a.lastChange} `;
-                            const v1 = `(${a.inState})`;
-                            if (
-                                timeEl?.firstChild?.nodeType === 3 &&
-                                timeEl.firstChild.nodeValue !== v0
-                            )
-                                timeEl.firstChild.nodeValue = v0;
+                            const v0 = a.lastChange || "-";
+                            const v1 = `(${a.inState || "-"})`;
+                            if (timeEl && timeEl.textContent !== v0)
+                                timeEl.textContent = v0;
                             if (subEl && subEl.textContent !== v1)
                                 subEl.textContent = v1;
                         }
@@ -1119,8 +2014,8 @@
                 }
             }
 
-            let html = full
-                ? '<div class="cm-cols"><div class="col-spacer"></div><div class="col-grid"><span>Agent</span><span>Last Change</span><span>In State</span><span></span></div></div>'
+            let html = useFull
+                ? '<div class="cm-cols" aria-hidden="true"><div class="col-spacer"></div><div class="col-grid"><span>Agent</span><span>Last Change</span><span>In State</span><span></span></div></div>'
                 : "";
 
             for (const g of groups) {
@@ -1137,26 +2032,27 @@
                         const isMe = a.ldap === me;
                         const isAct = a.statusKey === "active";
                         const icons =
-                            (st.ico
-                                ? img(
-                                      st.ico,
-                                      `${a.statusKey} icon`,
-                                      ` animation="${st.anim}"`,
-                                  )
-                                : "") +
+                            (st.ico ? img(st.ico, a.displayStatus) : "") +
                             (isAct && a.s1 === "busy"
-                                ? img("17720/17720299", "non_phone")
+                                ? img("17720/17720299", "Phone busy")
                                 : "") +
                             (isAct && a.s2 === "busy"
-                                ? img("11305/11305490", "non_video")
+                                ? img("11305/11305490", "Video busy")
                                 : "");
-                        const av = `<img class="row-avatar" src="${esc(a.img)}" alt="${esc(a.ldap)}" loading="lazy" />`;
+                        const avImg = a.img
+                            ? `<img class="row-avatar" src="${esc(a.img)}" width="24" height="24" alt="" loading="lazy" />`
+                            : "";
+                        const av = `<span class="row-av-wrap" aria-hidden="true">${esc(initialsOf(a.ldap))}${avImg}</span>`;
                         const nm = `<span class="row-name">${esc(a.ldap)}</span>`;
-                        const ds = `<span class="row-status">${esc(a.displayStatus)}</span>`;
-                        const inner = full
-                            ? `<div class="row-left">${av}<div class="row-info">${nm}${ds}</div></div><div class="row-col"><span class="row-time">${esc(a.lastChange || "-")}</span></div><div class="row-col"><span class="row-time">${esc(a.inState || "-")}</span></div><div class="row-ico">${icons}</div>`
-                            : `<div class="row-left">${av}${nm}</div><div class="row-right"><div class="row-meta"><span class="row-time">${esc(a.lastChange)} <span class="row-subtime">(${esc(a.inState)})</span></span>${ds}</div>${icons}</div>`;
-                        return `<div class="cm-row st-${a.statusKey}${isOver ? " is-over" : ""}${isMe ? " is-me" : ""}${full ? " is-full" : ""}" style="--progress: ${pct}%; --st-color: ${st.color}; --st-track: ${st.track};" data-ldap="${esc(a.ldap)}">${inner}</div>`;
+                        const overBadge = isOver
+                            ? `<span class="row-over-tag">Over</span>`
+                            : "";
+                        const ds = `<span class="row-status-line"><span class="row-status">${esc(a.displayStatus)}</span>${overBadge}</span>`;
+                        const inner = useFull
+                            ? `<span class="row-left">${av}<span class="row-info">${nm}${ds}</span></span><span class="row-col"><span class="row-time row-time-main">${esc(a.lastChange || "-")}</span></span><span class="row-col"><span class="row-time">${esc(a.inState || "-")}</span></span><span class="row-ico">${icons}</span>`
+                            : `<span class="row-left">${av}${nm}</span><span class="row-right"><span class="row-meta"><span class="row-time row-time-main">${esc(a.lastChange || "-")}</span><span class="row-subtime">(${esc(a.inState || "-")})</span>${ds}</span>${icons}</span>`;
+                        const aria = rowAriaLabel(a, st, isMe, isOver);
+                        return `<button type="button" class="cm-row st-${a.statusKey}${isOver ? " is-over" : ""}${isMe ? " is-me" : ""}${useFull ? " is-full" : ""}" style="--progress: ${pct}%; --st-color: ${st.color}; --st-track: ${st.track};" data-ldap="${esc(a.ldap)}" aria-label="${esc(aria)}" title="${esc(rowTitle(a, st))}">${inner}</button>`;
                     })
                     .join("");
                 html += `<div class="cm-group"><div class="grp-lbl">${esc(g.label)}</div><div class="grp-stack">${rowsHtml}</div></div>`;
@@ -1166,9 +2062,6 @@
             listEl.dataset.structKey = structKey;
         };
 
-        let timer = null;
-        let observer = null;
-        let heartbeat = null;
         const attachObserver = (node) => {
             observer?.disconnect();
             observer = new MutationObserver(() => {
@@ -1181,6 +2074,7 @@
                 characterData: true,
             });
         };
+
         const syncTarget = () => {
             if (target?.isConnected) return true;
             const next = $(".agent-table-container");
@@ -1243,68 +2137,310 @@
                     );
 
                 renderSection(
-                    agents.filter((a) => a.pool === "BAU"),
-                    "bau",
-                );
-                renderSection(
                     agents.filter((a) => a.pool === "LM"),
                     "lm",
                 );
+                renderSection(
+                    agents.filter((a) => a.pool === "BAU"),
+                    "bau",
+                );
+                q("#cm-teams").classList.toggle(
+                    "has-both",
+                    poolSummary.lm.tot > 0 && poolSummary.bau.tot > 0,
+                );
+                stale = false;
+                setBanner("");
+                const nowClock = fmtClock();
+                const clockEl = q("#cm-updated-at");
+                clockEl.textContent = nowClock.slice(0, 5);
+                clockEl.title = `Last refreshed ${nowClock}`;
+                syncChrome();
+                if (!agents.length) {
+                    setState(
+                        "No LM or BAU agents found in the current CaseMon2 table. Check any active queue filters, then refresh.",
+                        "Refresh",
+                        false,
+                    );
+                } else {
+                    setState("");
+                }
             } catch (e) {
                 console.error("Dash render error:", e);
+                stale = true;
+                syncChrome();
+                setBanner("Could not refresh agent table.");
             }
         };
-
-        const stopDash = () => {
-            cancelInit();
-            clearInterval(heartbeat);
-            heartbeat = null;
-            observer?.disconnect();
-            observer = null;
-            clearTimeout(timer);
-            timer = null;
-            root.remove();
-            styleEl.remove();
-        };
-        cleanups.push(stopDash);
-
-        attachObserver(target);
-        heartbeat = setInterval(() => {
-            if (cancelled) return;
-            if (!root.isConnected) {
-                stopDash();
-                return;
-            }
-            if (!target?.isConnected && syncTarget()) update();
-        }, 5000);
-
-        root.addEventListener("click", (e) => {
-            if (e.target.closest(".cm-close")) return G.teardown();
-            if (isAdmin && e.target.closest("#cm-layout-toggle")) {
-                full = !full;
-                q(".cm-wrap").classList.toggle("cm-full", full);
-                q("#cm-layout-toggle").textContent = layoutLabel();
-                update();
-            }
-        });
 
         const hasReadyRows = () =>
             syncTarget() &&
             $$("tbody tr", target).some(
                 (r) => r.querySelectorAll("td").length >= 11,
             );
-        window.__TDCX_FEATURE__ = "Dash";
-        update();
-        if (!hasReadyRows()) {
-            loadTask.update("Waiting for agent data");
-            for (let i = 0; i < 20 && !hasReadyRows(); i++) {
-                await wait(150);
-                if (cancelled) return;
+
+        const locateTable = async () => {
+            if (isLocating) return false;
+            isLocating = true;
+            const refreshBtn = q("#cm-refresh-btn");
+            const bannerRetry = q("#cm-banner-retry");
+            if (refreshBtn) refreshBtn.disabled = true;
+            if (bannerRetry) bannerRetry.disabled = true;
+            try {
+                setBanner("");
+                setState("Waiting for CaseMon2 agent table...", "", true);
                 clickVideoToggle();
+                target = $(".agent-table-container");
+                for (let i = 0; i < 34 && !target; i++) {
+                    await wait(150);
+                    if (cancelled) return false;
+                    clickVideoToggle();
+                    target = $(".agent-table-container");
+                }
+                if (!target) {
+                    console.warn(
+                        "Dash: .agent-table-container not found on this page.",
+                    );
+                    stale = true;
+                    syncChrome();
+                    setState(
+                        "Agent table not found on this page. Open the CaseMon2 Agents tab, then click Retry.",
+                        "Retry",
+                        false,
+                    );
+                    loadTask.warn("Agent table not found", 2500);
+                    return false;
+                }
+                attachObserver(target);
+                update();
+                if (!hasReadyRows()) {
+                    setState("Waiting for agent rows to load...", "", true);
+                    loadTask.update("Waiting for agent data");
+                    for (let i = 0; i < 20 && !hasReadyRows(); i++) {
+                        await wait(150);
+                        if (cancelled) return false;
+                        clickVideoToggle();
+                    }
+                    if (!cancelled) update();
+                }
+                return true;
+            } finally {
+                isLocating = false;
+                if (refreshBtn?.isConnected) refreshBtn.disabled = false;
+                if (bannerRetry?.isConnected) bannerRetry.disabled = false;
             }
-            if (!cancelled) update();
-        }
-        loadTask.stop();
+        };
+
+        const copyText = async (val) => {
+            if (navigator.clipboard?.writeText) {
+                try {
+                    await navigator.clipboard.writeText(val);
+                    return true;
+                } catch {}
+            }
+            const prevFocus = document.activeElement;
+            let ta = null;
+            try {
+                ta = document.createElement("textarea");
+                ta.value = val;
+                ta.setAttribute("readonly", "");
+                ta.style.cssText =
+                    "position:fixed;opacity:0;pointer-events:none;";
+                document.body.appendChild(ta);
+                ta.select();
+                return document.execCommand("copy");
+            } catch {
+                return false;
+            } finally {
+                ta?.remove();
+                if (prevFocus?.isConnected) prevFocus.focus?.();
+            }
+        };
+
+        const activateRow = async (rowEl) => {
+            const ldap = rowEl?.dataset?.ldap;
+            if (!ldap) return;
+            const ok = await copyText(ldap);
+            if (!root.isConnected || !rowEl.isConnected) return;
+            if (ok) {
+                let badge = $(".tag-copied", rowEl);
+                if (!badge) {
+                    badge = document.createElement("span");
+                    badge.className = "tag-copied";
+                    badge.setAttribute("aria-hidden", "true");
+                    badge.textContent = "Copied";
+                    rowEl.appendChild(badge);
+                }
+                clearTimeout(copyTimers.get(rowEl));
+                copyTimers.set(
+                    rowEl,
+                    setTimeout(() => {
+                        copyTimers.delete(rowEl);
+                        badge?.remove();
+                    }, 1400),
+                );
+                announce(`Copied ${ldap}`);
+            } else {
+                announce(`Could not copy ${ldap}`);
+            }
+            if (target?.isConnected) {
+                const srcRow = $$("tbody tr", target).find(
+                    (r) => txt(r.querySelectorAll("td")[1]) === ldap,
+                );
+                const reduced = window.matchMedia?.(
+                    "(prefers-reduced-motion: reduce)",
+                )?.matches;
+                srcRow?.scrollIntoView?.({
+                    block: "center",
+                    behavior: reduced ? "auto" : "smooth",
+                });
+            }
+        };
+
+        const onViewportChange = () => {
+            if (!root.isConnected) return;
+            syncLayoutBtn();
+            if (target?.isConnected) update();
+        };
+        narrowMQ?.addEventListener?.("change", onViewportChange);
+
+        const onKeyDown = (e) => {
+            if (!root.isConnected || e.ctrlKey || e.metaKey || e.altKey) return;
+            const ae = document.activeElement;
+            const insideDash = Boolean(ae && root.contains(ae));
+            const isInput = Boolean(
+                ae?.matches?.(
+                    'input, textarea, select, [contenteditable="true"]',
+                ),
+            );
+            if (e.key === "Escape") {
+                if (minimized) return;
+                if (
+                    !insideDash &&
+                    (isInput ||
+                        $(
+                            '[role="dialog"]:not(#cm-root *), dialog[open]:not(#cm-root *), [role="menu"]:not(#cm-root *), [role="listbox"]:not(#cm-root *)',
+                        ))
+                )
+                    return;
+                e.preventDefault();
+                setMinimized(true);
+                announce("Team Status minimized");
+                return;
+            }
+            if (!insideDash || isInput) return;
+            if (e.key === "m" || e.key === "M") {
+                e.preventDefault();
+                setMinimized(!minimized);
+                announce(
+                    minimized
+                        ? "Team Status minimized"
+                        : "Team Status expanded",
+                );
+            } else if (
+                (e.key === "v" || e.key === "V") &&
+                !minimized &&
+                q("#cm-layout-seg")?.offsetParent !== null
+            ) {
+                e.preventDefault();
+                setLayout(!full);
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+
+        const stopDash = () => {
+            cancelled = true;
+            cancelWait();
+            clearTimeout(refreshTimer);
+            clearTimeout(announceTimer);
+            for (const id of copyTimers.values()) clearTimeout(id);
+            copyTimers.clear();
+            clearInterval(heartbeat);
+            heartbeat = null;
+            observer?.disconnect();
+            observer = null;
+            clearTimeout(timer);
+            timer = null;
+            window.removeEventListener("keydown", onKeyDown);
+            narrowMQ?.removeEventListener?.("change", onViewportChange);
+            loadTask.stop();
+            root.remove();
+            styleEl.remove();
+        };
+        cleanups.push(stopDash);
+
+        heartbeat = setInterval(() => {
+            if (cancelled || isLocating) return;
+            if (!root.isConnected) {
+                stopDash();
+                return;
+            }
+            if (!target || !target.isConnected) {
+                const next = $(".agent-table-container");
+                if (next) {
+                    target = next;
+                    attachObserver(target);
+                    update();
+                } else if (!stale) {
+                    stale = true;
+                    syncChrome();
+                    setBanner("Agent table disconnected.");
+                }
+            }
+        }, 5000);
+
+        root.addEventListener(
+            "error",
+            (e) => {
+                if (e.target?.matches?.(".row-avatar")) {
+                    e.target.style.display = "none";
+                }
+            },
+            true,
+        );
+
+        root.addEventListener("click", (e) => {
+            if (e.target.closest("#cm-close")) return G.teardown();
+            if (e.target.closest("#cm-minimize")) return setMinimized(true);
+            if (e.target.closest("#cm-mini-pill")) return setMinimized(false);
+            const segBtn = e.target.closest(".cm-seg-btn");
+            if (segBtn) {
+                setLayout(segBtn.dataset.layout === "full");
+                return;
+            }
+            if (
+                e.target.closest("#cm-refresh-btn") ||
+                e.target.closest("#cm-banner-retry")
+            ) {
+                if (!target || !target.isConnected) {
+                    locateTable();
+                } else {
+                    update();
+                    announce(`Refreshed at ${fmtClock()}`);
+                    const btn = q("#cm-refresh-btn");
+                    if (btn && !btn.hidden) {
+                        clearTimeout(refreshTimer);
+                        btn.textContent = `Checked ${fmtClock()}`;
+                        refreshTimer = setTimeout(() => {
+                            if (
+                                btn.isConnected &&
+                                !btn.hidden &&
+                                btn.textContent.startsWith("Checked ")
+                            )
+                                btn.textContent = "Refresh";
+                        }, 1500);
+                    }
+                }
+                return;
+            }
+            const rowEl = e.target.closest(".cm-row");
+            if (rowEl) activateRow(rowEl);
+        });
+
+        window.__TDCX_FEATURE__ = "Dash";
+        syncLayoutBtn();
+        loadTask.reposition();
+        const found = await locateTable();
+        if (found && !cancelled) loadTask.stop();
     };
 
     /* ============================================================
