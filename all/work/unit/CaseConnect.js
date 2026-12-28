@@ -67,29 +67,76 @@
 	};
 
 	// === 2. Utils ===
-	const toSafeHTML = (html) => {
-		if (!G.tt?.createHTML) {
-			const pass = { createHTML: (s) => s, createScriptURL: (s) => s };
-			let policy = null;
-			if (window.trustedTypes?.createPolicy) {
-				for (const name of ["omnitool", `omnitool-${Date.now()}`, "default"]) {
-					try {
-						policy = window.trustedTypes.createPolicy(name, pass);
-						break;
-					} catch { }
-				}
+	const getTT = () => {
+		if (G.tt?.createHTML && G.tt?.createScriptURL) return G.tt;
+		const pass = { createHTML: (s) => s, createScriptURL: (s) => s };
+		let policy = null;
+		if (window.trustedTypes?.createPolicy) {
+			for (const name of ["omnitool", `omnitool-${Date.now()}`, "default"]) {
+				try {
+					policy = window.trustedTypes.createPolicy(name, pass);
+					break;
+				} catch { }
 			}
-			const def = window.trustedTypes?.defaultPolicy;
-			G.tt = policy || {
-				createHTML: (s) => (def?.createHTML ? def.createHTML(s) : s),
-				createScriptURL: (s) =>
-					def?.createScriptURL ? def.createScriptURL(s) : s,
-			};
 		}
-		return G.tt.createHTML(html);
+		const def = window.trustedTypes?.defaultPolicy;
+		const prev = G.tt;
+		return (G.tt = policy || {
+			createHTML: (s) =>
+				prev?.createHTML
+					? prev.createHTML(s)
+					: def?.createHTML
+						? def.createHTML(s)
+						: s,
+			createScriptURL: (s) =>
+				prev?.createScriptURL
+					? prev.createScriptURL(s)
+					: def?.createScriptURL
+						? def.createScriptURL(s)
+						: s,
+		});
+	};
+	const toSafeHTML = (html) => getTT().createHTML(html);
+
+	const makeWait = () => {
+		const pending = new Set();
+		const wait = (ms) => {
+			if (tornDown) return Promise.resolve(false);
+			let entry;
+			const p = new Promise((r) => {
+				entry = {
+					resolve: r,
+					timer: setTimeout(() => {
+						pending.delete(entry);
+						r(true);
+					}, ms),
+				};
+				pending.add(entry);
+			});
+			p.cancel = () => {
+				if (!pending.delete(entry)) return;
+				clearTimeout(entry.timer);
+				entry.resolve(false);
+			};
+			return p;
+		};
+		const cancel = () => {
+			for (const entry of [...pending]) {
+				clearTimeout(entry.timer);
+				entry.resolve(false);
+			}
+			pending.clear();
+		};
+		return { wait, cancel };
+	};
+	const { wait: sleep, cancel: cancelWaits } = makeWait();
+	cleanups.push(cancelWaits);
+	const after = (ms, fn) => {
+		sleep(ms).then((ok) => {
+			if (ok && !tornDown) fn();
+		});
 	};
 
-	const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 	const $ = (s, p = document) => p.querySelector(s);
 	const $$ = (s, p = document) => [...p.querySelectorAll(s)];
 	const uniq = (arr) => [...new Set(arr)];
@@ -173,15 +220,17 @@
 	const waitFor = async (test, ms = 5000) => {
 		const check = typeof test === "function" ? test : () => $(test);
 		for (let t = 0; t < ms; t += 100) {
+			if (tornDown) throw new Error("Aborted");
 			const found = check();
 			if (found) return found;
-			await sleep(100);
+			if (!(await sleep(100))) throw new Error("Aborted");
 		}
 		throw new Error(`Timeout: ${test.name || test}`);
 	};
 	const clickWait = async (node, ms) => {
+		if (tornDown) return false;
 		node?.click();
-		await sleep(ms);
+		return sleep(ms);
 	};
 
 	// === 3. Config ===
@@ -579,20 +628,52 @@
 	const NOTE_FONT = { family: "'Google Sans', sans-serif", size: "11pt" };
 	const COL = { label: "40%", value: "60%" };
 	const PANEL_CSS = `
-@import url('https://fonts.googleapis.com/css2?family=Eczar:wght@400;600;700&display=swap');
-#qm-panel, #qm-panel *, #qm-modal-overlay, #qm-modal-overlay * { font-family: "Eczar", serif !important; }
-#qm-panel { position: fixed; bottom: 20px; left: 20px; display: flex; gap: 8px; align-items: center; z-index: 99999; font-size: 14px; }
-.qm-btn { z-index: 10; color: #1D1D1F; padding: 10px 16px; border-radius: 12px; cursor: pointer; font-weight: 600; font-size: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); backdrop-filter: blur(6px); transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255, 255, 255, 0.6); user-select: none; }
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&display=swap');
+#qm-panel, #qm-panel *, #qm-modal-overlay, #qm-modal-overlay *, #qm-task-pop, #qm-task-pop * { font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important; box-sizing: border-box; }
+#qm-panel { position: fixed; bottom: 20px; left: 20px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: calc(100vw - 40px); z-index: 99999; font-size: 14px; }
+#qm-flup-wrap { position: relative; display: inline-flex; align-items: center; }
+.qm-btn { z-index: 10; color: #1D1D1F; padding: 10px 16px; border-radius: 12px; cursor: pointer; font-weight: 600; font-size: 12px; line-height: normal; margin: 0; box-shadow: 0 4px 12px rgba(0,0,0,0.06); backdrop-filter: blur(6px); transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), filter 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1); position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255, 255, 255, 0.6); user-select: none; }
 .qm-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(0,0,0,0.08); filter: brightness(0.97); }
 .qm-btn:active { transform: scale(0.96); }
-.qm-btn[data-busy] { opacity: 0.6; pointer-events: none; }
-#qm-flup-in { position: absolute; top: 50%; transform: translateY(-50%); right: 6px; width: 28px; height: 24px; padding: 0; border: none; border-radius: 6px; background: rgba(255, 255, 255, 0.95); color: #1D1D1F; font-weight: 700; font-size: 14px; text-align: center; box-shadow: inset 0 1px 2px rgba(0,0,0,0.06); transition: all 0.2s ease; z-index: 20; cursor: text; user-select: text; }
-#qm-flup-in:focus { outline: none; box-shadow: inset 0 1px 2px rgba(0,0,0,0.06), 0 0 0 2px #74B9FF; }
+.qm-btn[data-busy], #qm-flup-btn[data-busy] ~ #qm-flup-in { opacity: 0.6; pointer-events: none; }
+#qm-flup-in { position: absolute; top: 50%; transform: translateY(-50%); right: 6px; width: 28px; height: 24px; padding: 0; border: none; border-radius: 6px; background: rgba(255, 255, 255, 0.95); color: #1D1D1F; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; text-align: center; box-shadow: inset 0 1px 2px rgba(0,0,0,0.06); transition: box-shadow 0.2s ease, opacity 0.2s ease; z-index: 20; cursor: text; user-select: text; }
+#qm-flup-in:focus { box-shadow: inset 0 1px 2px rgba(0,0,0,0.06), 0 0 0 2px #74B9FF; }
 #qm-flup-dd { position: absolute; bottom: calc(100% + 6px); right: 0; display: none; flex-direction: column; gap: 2px; min-width: 44px; padding: 4px; background: #FFF; border: 1px solid rgba(0,0,0,0.08); border-radius: 10px; box-shadow: 0 8px 20px rgba(0,0,0,0.14); z-index: 30; }
-.qm-flup-opt { border: none; border-radius: 7px; padding: 4px 10px; font-size: 13px; font-weight: 700; cursor: pointer; text-align: center; background: transparent; color: #1D1D1F; }
+.qm-flup-opt { border: none; border-radius: 7px; padding: 4px 10px; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer; text-align: center; background: transparent; color: #1D1D1F; }
 .qm-flup-opt:hover { background: #E7F5FF; }
 .qm-flup-opt[data-active] { background: #99E9F2; color: #0C5460; }
-.qm-badge { display: none; position: absolute; top: -4px; right: -4px; background: #FF8787; border-radius: 9999px; padding: 2px 6px; font-size: 10px; font-weight: 700; line-height: 1; border: 1.5px solid #FFFFFF; color: #FFFFFF; }
+.qm-badge { display: none; position: absolute; top: -4px; right: -4px; background: #C92A2A; border-radius: 9999px; padding: 2px 6px; font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; border: 1.5px solid #FFFFFF; color: #FFFFFF; }
+#qm-modal-overlay .qm-modal-box:focus { outline: none; }
+#qm-modal-overlay .qm-modal-title, #qm-modal-overlay .qm-modal-sub, #qm-modal-overlay .qm-modal-btn, #qm-modal-overlay .qm-shot-time { font-variant-numeric: tabular-nums; }
+#qm-modal-overlay .qm-modal-title, #qm-modal-overlay .qm-modal-sub { overflow-wrap: anywhere; }
+#qm-modal-overlay .qm-shot-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 14px; text-align: left; }
+#qm-modal-overlay .qm-shot-card { min-width: 0; }
+#qm-panel :is(button, input):focus:not(:focus-visible), #qm-modal-overlay :is(button, input):focus:not(:focus-visible), #qm-task-pop :is(button, input):focus:not(:focus-visible) { outline: none; }
+#qm-panel :is(button, input):focus-visible, #qm-modal-overlay :is(button, input):focus-visible, #qm-task-pop :is(button, input):focus-visible { outline: 2px solid #0071E3; outline-offset: 2px; }
+@media (max-width: 900px) {
+  #qm-modal-overlay .qm-shot-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
+}
+@media (max-width: 480px) {
+  #qm-panel { bottom: 12px; left: 12px; max-width: calc(100vw - 24px); }
+  #qm-modal-overlay .qm-modal-box { padding: 16px !important; }
+  #qm-modal-overlay .qm-shot-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 10px; }
+}
+@media (pointer: coarse) {
+  #qm-panel .qm-btn { min-height: 44px; min-width: 44px; }
+  #qm-panel #qm-flup-btn { min-height: 48px; padding-right: 54px !important; }
+  #qm-flup-in { width: 44px; height: 44px; right: 2px; }
+  .qm-flup-opt { min-height: 44px; min-width: 44px; display: flex; align-items: center; justify-content: center; }
+  #qm-modal-overlay .qm-modal-close { width: 44px !important; height: 44px !important; top: 6px !important; right: 6px !important; }
+  #qm-modal-overlay .qm-modal-title { padding: 0 44px !important; }
+  #qm-modal-overlay .qm-modal-btn, #qm-modal-overlay .qm-shot-input { min-height: 44px; }
+  #qm-task-pop .qm-pop-close { width: 44px !important; height: 44px !important; }
+  #qm-task-pop .qm-pop-search { min-height: 44px; margin-right: 50px !important; }
+  #qm-task-pop .qm-pop-item { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #qm-panel, #qm-panel *, #qm-modal-overlay, #qm-modal-overlay *, #qm-task-pop, #qm-task-pop * { animation: none !important; transition: none !important; }
+  #qm-panel .qm-btn:hover, #qm-panel .qm-btn:active { transform: none !important; }
+}
 .qm-sig { margin: 12px 0; }
 .dock-container { max-height: 400px !important; overflow-y: auto !important; }
 .qm-task-pick { cursor: pointer !important; user-select: none; }
@@ -854,16 +935,18 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	const extSend = (payload, ms = 2000) => {
 		const rt = typeof chrome !== "undefined" ? chrome?.runtime : null;
-		if (!rt?.sendMessage) return Promise.resolve({ connected: false, res: null });
+		if (tornDown || !rt?.sendMessage) return Promise.resolve({ connected: false, res: null });
 		return new Promise((resolve) => {
 			let done = false;
+			let timeout;
 			const finish = (v) => {
 				if (done) return;
 				done = true;
-				clearTimeout(timer);
+				timeout?.cancel?.();
 				resolve(v);
 			};
-			const timer = setTimeout(() => finish({ connected: false, res: null }), ms);
+			timeout = sleep(ms);
+			timeout.then(() => finish({ connected: false, res: null }));
 			try {
 				rt.sendMessage(QPLUS_EXT_ID, payload, (res) =>
 					finish(rt.lastError ? { connected: false, res: null } : { connected: true, res: res ?? null }),
@@ -1052,6 +1135,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		const toFetch = candidates.filter((id) => !knownIds.has(id)).slice(0, 15);
 		const crawled = [];
 		for (let i = 0; i < toFetch.length; i += 5) {
+			if (tornDown) break;
 			const res = await Promise.all(
 				toFetch.slice(i, i + 5).map(async (sid) => {
 					try {
@@ -1388,6 +1472,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	};
 
 	const openFabMenu = async (fab, isMenuOpen) => {
+		if (tornDown) return false;
 		const target = $("material-icon i, material-icon", fab) || fab;
 		const stopAt = fab.closest("write-deck") || fab;
 		// Step 1: hover over the "+" trigger
@@ -1397,6 +1482,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			stopAt,
 		);
 		if (await waitFor(isMenuOpen, 1200).catch(() => null)) return true;
+		if (tornDown) return false;
 
 		// Step 2: leave and re-hover in case hover state got stuck
 		dispatchHover(
@@ -1404,13 +1490,14 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			["pointerout", "mouseout", "pointerleave", "mouseleave"],
 			stopAt,
 		);
-		await sleep(150);
+		if (!(await sleep(150)) || tornDown) return false;
 		dispatchHover(
 			target,
 			["pointerenter", "pointerover", "mouseenter", "mouseover", "mousemove"],
 			stopAt,
 		);
 		if (await waitFor(isMenuOpen, 1200).catch(() => null)) return true;
+		if (tornDown) return false;
 
 		// Step 3: click fallback if hover still did not expand the menu
 		target.click();
@@ -1420,11 +1507,13 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	const clickFabAction = async (actionSel, maxRetries = 2) => {
 		const findBtn = () => $$(actionSel).find(isFabVisible) || null;
 		for (let attempt = 1; attempt <= maxRetries; attempt++) {
+			if (tornDown) return null;
 			let actionBtn = findBtn();
 			if (!actionBtn) {
 				const fab = $$(SEL.WRITE_CARD_FAB).find(isFabVisible);
 				if (!fab) return null;
 				await openFabMenu(fab, findBtn);
+				if (tornDown) return null;
 				actionBtn = findBtn();
 			}
 			if (actionBtn) {
@@ -1434,24 +1523,27 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					() => $$(SEL.WRITE_CARDS).find((c) => !beforeCards.has(c)),
 					3000,
 				).catch(() => null);
+				if (tornDown) return null;
 				if (newCard) return newCard;
 			}
-			await sleep(400);
+			if (!(await sleep(400))) return null;
 		}
 		return null;
 	};
 
 	const insertNote = async (templateHTML, replaceExisting, forceNew = false) => {
+		if (tornDown) return false;
 		let caseNote = forceNew ? null : getVisibleCaseNote();
 		if (!caseNote) {
 			const newCard = await clickFabAction(SEL.CREATE_NOTE);
+			if (tornDown) return false;
 			caseNote =
 				(await waitFor(
 					() => (newCard ? $(SEL.CASE_NOTE, newCard) : getVisibleCaseNote()),
 					2500,
 				).catch(() => null)) || getVisibleCaseNote();
 		}
-		if (!caseNote) return false;
+		if (tornDown || !caseNote) return false;
 		const html = toSafeHTML(templateHTML);
 		const existing = replaceExisting && $(SEL.NOTE_ROOT, caseNote);
 		if (existing) existing.outerHTML = html;
@@ -1612,52 +1704,73 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			e.preventDefault();
 			e.stopImmediatePropagation();
 			submitBtn.dataset.qmCleanSubmit = "1";
-			setTimeout(() => {
-				submitBtn.click();
+			sleep(60).then((ok) => {
 				delete submitBtn.dataset.qmCleanSubmit;
-			}, 60);
+				if (ok && !tornDown) submitBtn.click();
+			});
 		}
 	};
 
 	// === 7. UI ===
 	const MODAL_TITLE = "font-size:18px;font-weight:700;color:#1D1D1F;margin-bottom:4px;padding:0 32px;";
-	const MODAL_SUB = "font-size:14px;color:#86868B;margin-bottom:18px;";
+	const MODAL_SUB = "font-size:14px;color:#6E6E73;margin-bottom:18px;";
 
 	const openModal = (resolve, width = "320px") => {
 		state.closeModal?.();
 		$("#qm-modal-overlay")?.remove();
+		const prevFocus = document.activeElement;
 		const overlay = el("div", {
 			id: "qm-modal-overlay",
 			parent: document.body,
-			style: "position:fixed;inset:0;background:rgba(0,0,0,0.15);backdrop-filter:blur(1px);pointer-events:none;display:flex;align-items:center;justify-content:center;z-index:2147483647;",
+			style: "position:fixed;inset:0;padding:12px;box-sizing:border-box;background:rgba(0,0,0,0.15);backdrop-filter:blur(1px);pointer-events:none;display:flex;align-items:center;justify-content:center;z-index:2147483646;",
 		});
 		const box = el("div", {
+			className: "qm-modal-box",
+			tabIndex: -1,
 			parent: overlay,
-			style: `position:relative;display:flex;flex-direction:column;background:#FFF;border-radius:16px;padding:22px;width:${width};max-height:92vh;pointer-events:auto;box-shadow:0 16px 36px rgba(0,0,0,0.12);text-align:center;border:1px solid rgba(0,0,0,0.05);box-sizing:border-box;`,
+			style: `position:relative;display:flex;flex-direction:column;background:#FFF;border-radius:16px;padding:22px;width:${width};max-width:100%;max-height:92vh;pointer-events:auto;box-shadow:0 16px 36px rgba(0,0,0,0.12);text-align:center;border:1px solid rgba(0,0,0,0.05);box-sizing:border-box;`,
 		});
+		box.setAttribute("role", "dialog");
+		box.setAttribute("aria-modal", "true");
+		box.setAttribute("aria-labelledby", "qm-modal-title");
 		let closed = false;
 		const closeRef = () => close(null);
+		const onKeyDown = (e) => {
+			if (e.key !== "Escape") return;
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			closeRef();
+		};
 		const close = (val) => {
 			if (closed) return;
 			closed = true;
+			document.removeEventListener("keydown", onKeyDown, true);
 			if (state.closeModal === closeRef) state.closeModal = null;
 			overlay.remove();
+			if (prevFocus?.isConnected) prevFocus.focus?.({ preventScroll: true });
 			resolve(val);
 		};
-		el("button", {
+		document.addEventListener("keydown", onKeyDown, true);
+		const closeBtn = el("button", {
+			type: "button",
+			className: "qm-modal-close",
 			text: "✕",
 			title: "Close",
 			parent: box,
 			style: "position:absolute;top:10px;right:10px;z-index:2;width:28px;height:28px;border:none;border-radius:8px;background:#F1F3F5;color:#495057;font-size:14px;font-weight:700;line-height:1;cursor:pointer;",
 			onClick: closeRef,
 		});
-		const body = el("div", { parent: box, style: "flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;" });
+		closeBtn.setAttribute("aria-label", "Close");
+		const body = el("div", { parent: box, style: "flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;" });
 		state.closeModal = closeRef;
+		box.focus?.({ preventScroll: true });
 		return { modal: body, close };
 	};
 	const modalActions = (parent, extra = "") => el("div", { parent, style: `display:flex;flex-direction:column;gap:8px;${extra}` });
 	const modalBtn = (parent, label, [bg, color], onClick) =>
 		el("button", {
+			type: "button",
+			className: "qm-modal-btn",
 			text: label,
 			parent,
 			style: `padding:10px 14px;border-radius:10px;border:none;font-size:16px;font-weight:600;cursor:pointer;background:${bg};color:${color};`,
@@ -1671,8 +1784,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			const { modal, close } = openModal(resolve);
 			const render = (title, items, backFn) => {
 				modal.textContent = "";
-				el("div", { text: title, parent: modal, style: MODAL_TITLE });
-				el("div", { text: "Choose sub-status:", parent: modal, style: MODAL_SUB });
+				el("div", { id: "qm-modal-title", className: "qm-modal-title", text: title, parent: modal, style: MODAL_TITLE });
+				el("div", { className: "qm-modal-sub", text: "Choose sub-status:", parent: modal, style: MODAL_SUB });
 				const actions = modalActions(modal);
 				items.forEach((item, i) => {
 					const [label, val] = Array.isArray(item) ? item : [item, item];
@@ -1689,8 +1802,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		new Promise((resolve) => {
 			if (!count) return resolve(false);
 			const { modal, close } = openModal(resolve);
-			el("div", { text: "Add screenshots to the case note?", parent: modal, style: MODAL_TITLE });
-			el("div", { text: `${count} screenshot(s) found`, parent: modal, style: MODAL_SUB });
+			el("div", { id: "qm-modal-title", className: "qm-modal-title", text: "Add screenshots to the case note?", parent: modal, style: MODAL_TITLE });
+			el("div", { className: "qm-modal-sub", text: `${count} screenshot(s) found`, parent: modal, style: MODAL_SUB });
 			const actions = modalActions(modal);
 			modalBtn(actions, "Yes, choose screenshots", PALETTE[1], () => close(true));
 			modalBtn(actions, "No, skip", NEUTRAL_BTN, () => close(false));
@@ -1699,8 +1812,9 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	const promptGaugeVisit = (onRetry) =>
 		new Promise((resolve) => {
 			const { modal, close } = openModal((v) => resolve(v || null));
-			el("div", { text: "Chưa truy cập trang Gauge", parent: modal, style: MODAL_TITLE });
+			el("div", { id: "qm-modal-title", className: "qm-modal-title", text: "Chưa truy cập trang Gauge", parent: modal, style: MODAL_TITLE });
 			const sub = el("div", {
+				className: "qm-modal-sub",
 				text: "Mở trang Gauge để lấy phiên đăng nhập rồi bấm thử lại để tự động crawl Q+.",
 				parent: modal,
 				style: MODAL_SUB,
@@ -1749,18 +1863,19 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		new Promise((resolve) => {
 			const { modal, close } = openModal((v) => resolve(v || []), "min(1600px, 96vw)");
 			const picked = new Set();
-			el("div", { text: "Choose screenshots for the case note", parent: modal, style: MODAL_TITLE });
-			el("div", { text: "Click a card to select it, then type a title for the note", parent: modal, style: MODAL_SUB });
+			el("div", { id: "qm-modal-title", className: "qm-modal-title", text: "Choose screenshots for the case note", parent: modal, style: MODAL_TITLE });
+			el("div", { className: "qm-modal-sub", text: "Click a card to select it, then type a title for the note", parent: modal, style: MODAL_SUB });
 			const grid = el("div", {
+				className: "qm-shot-grid",
 				parent: modal,
-				style: "display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:14px;text-align:left;",
 			});
-			const actions = modalActions(modal, "flex-direction:row;justify-content:center;position:sticky;bottom:0;background:#FFF;padding:8px 0;");
+			const actions = modalActions(modal, "flex-direction:row;flex-wrap:wrap;justify-content:center;position:sticky;bottom:0;background:#FFF;padding:8px 0;");
 			const addBtn = modalBtn(actions, "Add 0 to note", PALETTE[0], () => close(shots.filter((s) => picked.has(s))));
 			modalBtn(actions, "Skip", NEUTRAL_BTN, () => close([]));
 
 			for (const s of shots) {
 				const card = el("div", {
+					className: "qm-shot-card",
 					parent: grid,
 					title: s.title,
 					style: "position:relative;border:2px solid #E9ECEF;border-radius:10px;padding:8px;cursor:pointer;user-select:none;",
@@ -1779,11 +1894,12 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					onerror: (e) => s.fallback && e.target.src !== s.fallback && (e.target.src = s.fallback),
 				});
 				const titleIn = el("input", {
+					className: "qm-shot-input",
 					type: "text",
 					value: s.note,
 					placeholder: "Type a title for the note",
 					parent: card,
-					style: "width:100%;box-sizing:border-box;margin-top:6px;padding:6px 8px;border:1px solid #CED4DA;border-radius:6px;font-size:13px;cursor:text;user-select:text;outline:none;",
+					style: "width:100%;box-sizing:border-box;margin-top:6px;padding:6px 8px;border:1px solid #CED4DA;border-radius:6px;font-size:13px;cursor:text;user-select:text;",
 					onClick: (e) => {
 						e.stopPropagation();
 						if (!picked.has(s)) setPicked(true);
@@ -1794,8 +1910,9 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 						if (!picked.has(s)) setPicked(true);
 					},
 				});
+				titleIn.setAttribute("aria-label", "Screenshot title");
 				el("div", { text: s.title || s.id, parent: card, style: "font-size:11px;color:#495057;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" });
-				el("div", { text: s.time, parent: card, style: "font-size:11px;color:#868E96;" });
+				el("div", { className: "qm-shot-time", text: s.time, parent: card, style: "font-size:11px;color:#5C646B;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" });
 				const setPicked = (on) => {
 					on ? picked.add(s) : picked.delete(s);
 					card.style.borderColor = on ? "#1971C2" : "#E9ECEF";
@@ -1824,7 +1941,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			}
 		};
 		setVal();
-		setTimeout(setVal, 50); // edit mode renders its input asynchronously
+		after(50, setVal); // edit mode renders its input asynchronously
 	};
 
 	const findTaskPickTarget = (node) => {
@@ -1855,33 +1972,43 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		}
 
 		const rect = target.getBoundingClientRect();
+		const popWidth = Math.min(320, Math.max(200, innerWidth - 16));
+		const popTop = Math.max(8, Math.min(rect.bottom + 4, Math.max(8, innerHeight - 280)));
+		const popLeft = Math.max(8, Math.min(rect.left, Math.max(8, innerWidth - popWidth - 8)));
 		const pop = el("div", {
 			id: "qm-task-pop",
 			parent: document.body,
-			style: `position:fixed;top:${Math.max(8, Math.min(rect.bottom + 4, innerHeight - 280))}px;left:${Math.max(8, Math.min(rect.left, innerWidth - 340))}px;width:320px;max-height:260px;background:#fff;border:1px solid #ccc;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.18);z-index:2147483647;display:flex;flex-direction:column;padding:8px;gap:6px;font-family:sans-serif;font-size:12px;box-sizing:border-box;`,
+			style: `position:fixed;top:${popTop}px;left:${popLeft}px;width:${popWidth}px;max-width:calc(100vw - 16px);max-height:min(260px,calc(100vh - 16px));background:#fff;border:1px solid #ccc;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.18);z-index:2147483646;display:flex;flex-direction:column;padding:8px;gap:6px;font-size:12px;box-sizing:border-box;`,
 		});
+		pop.setAttribute("role", "dialog");
+		pop.setAttribute("aria-label", "Task types");
 		const rows = [];
 		const search = el("input", {
+			className: "qm-pop-search",
 			type: "search",
 			placeholder: "Search task types...",
 			parent: pop,
-			style: "padding:6px 8px;border:1px solid #ddd;border-radius:6px;outline:none;flex-shrink:0;font-size:12px;margin-right:30px;",
+			style: "padding:6px 8px;border:1px solid #ddd;border-radius:6px;flex-shrink:0;font-size:12px;margin-right:30px;",
 			oninput: () => {
 				const q = search.value.toLowerCase();
 				for (const { lbl, lower } of rows)
 					lbl.style.display = lower.includes(q) ? "flex" : "none";
 			},
 		});
-		el("button", {
+		search.setAttribute("aria-label", "Search task types");
+		const popCloseBtn = el("button", {
+			type: "button",
+			className: "qm-pop-close",
 			text: "✕",
 			title: "Close",
 			parent: pop,
-			style: "position:absolute;top:8px;right:8px;width:24px;height:24px;border:none;border-radius:6px;background:#F1F3F5;color:#ff424b;font-size:12px;font-weight:700;line-height:1;cursor:pointer;",
+			style: "position:absolute;top:8px;right:8px;width:24px;height:24px;border:none;border-radius:6px;background:#F1F3F5;color:#C92A2A;font-size:12px;font-weight:700;line-height:1;cursor:pointer;",
 			onClick: () => state.closeTaskPop?.(),
 		});
+		popCloseBtn.setAttribute("aria-label", "Close");
 		const list = el("div", {
 			parent: pop,
-			style: "flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:4px;",
+			style: "flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:4px;",
 		});
 
 		const paint = (lbl, on) =>
@@ -1925,8 +2052,9 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 		for (const t of uniq([...TASK_TYPES, ...current])) {
 			const lbl = el("label", {
+				className: "qm-pop-item",
 				parent: list,
-				style: "flex-shrink:0;display:flex;align-items:center;gap:6px;cursor:pointer;padding:4px 6px;border-radius:4px;margin:0;line-height:1.3;",
+				style: "flex-shrink:0;display:flex;align-items:center;gap:6px;cursor:pointer;padding:4px 6px;border-radius:4px;margin:0;line-height:1.3;min-width:0;overflow-wrap:anywhere;",
 			});
 			paint(lbl, current.has(t));
 			const input = el("input", {
@@ -1950,16 +2078,24 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			if (!pop.contains(ev.target) && !target.contains(ev.target))
 				state.closeTaskPop?.();
 		};
+		const onKeyDown = (ev) => {
+			if (ev.key !== "Escape" || state.closeModal) return;
+			ev.preventDefault();
+			ev.stopImmediatePropagation();
+			state.closeTaskPop?.();
+		};
 		state.closeTaskPop = (skipSave = false) => {
-			if (taskUpdated && !skipSave) {
+			if (taskUpdated && !skipSave && !tornDown) {
 				syncCaseTasks(target.textContent);
-				setTimeout(() => visibleOr(SEL.SAVE)?.click(), 100);
+				after(100, () => visibleOr(SEL.SAVE)?.click());
 			}
 			pop.remove();
 			document.removeEventListener("mousedown", onOutside, true);
+			document.removeEventListener("keydown", onKeyDown, true);
 			state.closeTaskPop = null;
 		};
 		document.addEventListener("mousedown", onOutside, true);
+		document.addEventListener("keydown", onKeyDown, true);
 	};
 
 	const onDocClick = (e) => {
@@ -2085,13 +2221,15 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	const createSubStatusEmail = async (templateKey, ctx) => {
 		const tpl = EMAIL_TEMPLATES[templateKey];
-		if (!tpl) return false;
+		if (tornDown || !tpl) return false;
 		const newCard = await clickFabAction(SEL.CREATE_EMAIL);
+		if (tornDown) return false;
 		const scope = newCard || document;
 		await waitFor(
 			() => getVisibleEmailBody(scope) || getVisibleEmailEditor(scope),
 			5000,
 		).catch(() => null);
+		if (tornDown) return false;
 		const targetBody =
 			getVisibleEmailBody(scope) ||
 			(scope !== document ? getVisibleEmailBody() : null);
@@ -2131,7 +2269,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	// === 8. Follow-up workflow ===
 	const setFollowUpDate = async (daysOffset) => {
-		await clickWait(visibleOr(SEL.FOLLOW_UP), 150);
+		if (!(await clickWait(visibleOr(SEL.FOLLOW_UP), 150))) return;
 		if (daysOffset > 0) {
 			const start = new Date();
 			const targetDate = addBusinessDays(start, daysOffset);
@@ -2150,7 +2288,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					picker,
 				);
 				if (nextBtn) {
-					await clickWait(nextBtn, 150);
+					if (!(await clickWait(nextBtn, 150))) return;
 					const localMs = String(startOfDay(targetDate));
 					const utcMs = String(
 						Date.UTC(
@@ -2174,12 +2312,12 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 						null;
 				}
 			}
-			if (dayEl) await clickWait(dayEl, 200);
+			if (dayEl && !(await clickWait(dayEl, 200))) return;
 		} else {
-			await clickWait(
+			if (!(await clickWait(
 				await waitFor(() => visibleOr('[data-thischoice="Finish"]')),
 				200,
-			);
+			))) return;
 		}
 		await clickWait(
 			await waitFor(() => visibleOr("[data-type=follow_up_time]")),
@@ -2188,8 +2326,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	};
 
 	const openFullCaseLog = async () => {
-		await clickWait(visibleOr('[aria-label="Case log"]'), 200);
-		await clickWait(visibleOr('[aria-haspopup="dialog"]'), 200);
+		if (!(await clickWait(visibleOr('[aria-label="Case log"]'), 200))) return;
+		if (!(await clickWait(visibleOr('[aria-haspopup="dialog"]'), 200))) return;
 		const checkAll = visibleOr('[debug-id="check-all-box"]');
 		for (
 			let i = 0;
@@ -2198,12 +2336,13 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			checkAll.getAttribute("aria-checked") !== "true";
 			i++
 		)
-			await clickWait(checkAll, 150);
-		await clickWait(visibleOr('[debug-id="apply-filter"]'), 300);
+			if (!(await clickWait(checkAll, 150))) return;
+		if (!(await clickWait(visibleOr('[debug-id="apply-filter"]'), 300))) return;
 		const expandBtn = visibleOr(
 			'[aria-label="Expand all messages"]:not([aria-expanded="true"])',
 		);
-		if (expandBtn) await clickWait(expandBtn, 300);
+		if (expandBtn && !(await clickWait(expandBtn, 300))) return;
+		if (tornDown) return;
 		await waitFor(
 			".speakeasy-agent-activity, .message-body-panel",
 			1500,
@@ -2211,7 +2350,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	};
 
 	const executeFollowUp = async (flupBtn) => {
-		if (flupBtn.dataset.busy) return;
+		if (tornDown || flupBtn.dataset.busy) return;
 		flupBtn.dataset.busy = "1";
 		clearTimeout(state.removeTimer);
 		state.removeTimer = null;
@@ -2252,6 +2391,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				!/^\d{2}\/\d{2}\/\d{4}$/.test(apptEl.dataset.valchoice)
 			) {
 				await clickWait(apptEl, 150);
+				if (tornDown) return;
 				await clickWait(
 					await waitFor(() => visibleOr(SEL.TODAY)),
 					200,
@@ -2290,16 +2430,11 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			if (tornDown) return;
 
 			loadTask.update("Checking Q+ entry");
-			let qplusTimer;
+			const qplusTimeout = sleep(2500);
 			const qplusRes = await Promise.race([
 				qplusPromise,
-				new Promise((r) => {
-					qplusTimer = setTimeout(
-						() => r({ entry: null, needsGaugeVisit: false }),
-						2500,
-					);
-				}),
-			]).finally(() => clearTimeout(qplusTimer));
+				qplusTimeout.then(() => ({ entry: null, needsGaugeVisit: false })),
+			]).finally(() => qplusTimeout.cancel?.());
 			if (tornDown) return;
 			let qplusEntry = qplusRes?.entry || null;
 			if (!qplusEntry && qplusRes?.needsGaugeVisit) {
@@ -2338,12 +2473,15 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				qplusEntry,
 			});
 			await insertNote(html, true, true);
+			if (tornDown) return;
 			settled = true;
 			loadTask.done("Follow-up ready", 900);
 		} catch (err) {
-			console.error("Follow up script failed", err);
-			settled = true;
-			loadTask.warn("Follow-up failed", 2500);
+			if (!tornDown) {
+				console.error("Follow up script failed", err);
+				settled = true;
+				loadTask.warn("Follow-up failed", 2500);
+			}
 		} finally {
 			if (!settled) loadTask.stop();
 			delete flupBtn.dataset.busy;
@@ -2362,49 +2500,55 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		const panel = el("div", { id: "qm-panel", parent: document.body });
 
 		const autoBtn = el("button", {
+			type: "button",
 			title: "Auto Click",
 			className: "qm-btn",
 			parent: panel,
 			onClick: () => setAuto(!state.clickerInterval),
 		});
 		const flupItemBtn = el("button", {
-			html: '<img src="https://cdn-icons-png.flaticon.com/512/1069/1069138.png" style="width:20px;height:20px;filter:brightness(0.2);"><span id="flup-badge" class="qm-badge">+</span>',
+			type: "button",
+			html: '<img src="https://cdn-icons-png.flaticon.com/512/1069/1069138.png" alt="" style="width:20px;height:20px;filter:brightness(0.2);"><span id="flup-badge" class="qm-badge">+</span>',
 			title: "Click Follow-up Item",
 			className: "qm-btn",
 			style: "background-color:#A5D8FF;",
 			parent: panel,
 			onClick: async () => {
+				if (tornDown) return;
 				const task = startLoader("Opening follow-up list");
 				$('[debug-id="dock-item-home"]')?.click();
 				try {
-					(await waitFor(SEL.FLUP_LIST_ITEM)).click();
+					const item = await waitFor(SEL.FLUP_LIST_ITEM);
+					if (tornDown) {
+						task.stop();
+						return;
+					}
+					item.click();
 					task.stop();
 				} catch {
-					task.warn("Follow-up item not found", 2000);
+					if (tornDown) task.stop();
+					else task.warn("Follow-up item not found", 2000);
 				}
 			},
 		});
-		const flupWrap = el("div", { style: "position:relative;", parent: panel });
-		const flupBtn = el("div", {
+		flupItemBtn.setAttribute("aria-label", "Click Follow-up Item");
+		const flupWrap = el("div", { id: "qm-flup-wrap", parent: panel });
+		const flupBtn = el("button", {
+			id: "qm-flup-btn",
+			type: "button",
 			text: "fl up:",
 			title: "Set Follow-up",
 			className: "qm-btn",
-			style: "background-color:#99E9F2;color:#0C5460;padding-right:44px;user-select:none;cursor:pointer;",
+			style: "background-color:#99E9F2;color:#0C5460;padding-right:44px;",
 			parent: flupWrap,
 			onClick: () => executeFollowUp(flupBtn),
 		});
-		const flupDd = el("div", { id: "qm-flup-dd", parent: flupWrap });
-		const showFlupDd = (on) => {
-			if (on)
-				for (const o of $$(".qm-flup-opt", flupDd))
-					o.toggleAttribute("data-active", o.textContent === flupIn.value);
-			flupDd.style.display = on ? "flex" : "none";
-		};
 		const flupIn = el("input", {
 			id: "qm-flup-in",
 			type: "text",
+			inputMode: "numeric",
 			value: "3",
-			parent: flupBtn,
+			parent: flupWrap,
 			onmousedown: (e) => e.stopPropagation(),
 			onClick: (e) => {
 				e.stopPropagation();
@@ -2429,6 +2573,14 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				e.target.value = d ? d.slice(-1) : "";
 			},
 		});
+		flupIn.setAttribute("aria-label", "Follow-up days");
+		const flupDd = el("div", { id: "qm-flup-dd", parent: flupWrap });
+		const showFlupDd = (on) => {
+			if (on)
+				for (const o of $$(".qm-flup-opt", flupDd))
+					o.toggleAttribute("data-active", o.textContent === flupIn.value);
+			flupDd.style.display = on ? "flex" : "none";
+		};
 		for (const d of [0, 1, 3, 7])
 			el("button", {
 				type: "button",
@@ -2449,18 +2601,18 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 		let autoBusy = false;
 		const autoInsertTick = async () => {
-			if (autoBusy || flupBtn.dataset.busy) return;
+			if (tornDown || autoBusy || flupBtn.dataset.busy) return;
 			const visibleNote = getVisibleCaseNote();
 			if (visibleNote && $(SEL.NOTE_ROOT, visibleNote)) return;
 			if (!visibleNote && !$$(SEL.WRITE_CARD_FAB).some(isFabVisible)) return;
 			autoBusy = true;
 			try {
 				if (!(await insertNote(buildNoteTemplateHTML(null), false))) return;
-				if (!state.clickerInterval || flupBtn.dataset.busy) return;
+				if (tornDown || !state.clickerInterval || flupBtn.dataset.busy) return;
 				clearTimeout(state.removeTimer);
 				state.removeTimer = setTimeout(() => {
 					state.removeTimer = null;
-					if (flupBtn.dataset.busy || !state.clickerInterval) return;
+					if (tornDown || flupBtn.dataset.busy || !state.clickerInterval) return;
 					$(
 						".cdtx__uioncall_control-remove",
 						getVisibleCaseNote() || document,
@@ -2484,7 +2636,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 		waitFor(SEL.FLUP_LIST_ITEM)
 			.then((item) => {
-				if (!panel.isConnected) return;
+				if (tornDown || !panel.isConnected) return;
 				const badge = $("#flup-badge", panel);
 				const update = () =>
 				(badge.style.display =
@@ -2510,7 +2662,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		syncOwnerUI();
 		if (!$(SEL.PROFILE_PHOTO))
 			waitFor(SEL.PROFILE_PHOTO)
-				.then(() => panel.isConnected && syncOwnerUI())
+				.then(() => !tornDown && panel.isConnected && syncOwnerUI())
 				.catch(() => { });
 
 		return panel;
@@ -2539,14 +2691,21 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		});
 	};
 
+	const safeInit = () => {
+		if (tornDown) return;
+		try {
+			init();
+		} catch (e) {
+			console.error("CaseConnect: init failed", e);
+			if (!tornDown) G.loader?.warn?.("CaseConnect error");
+		}
+	};
+
 	if (document.readyState === "loading") {
 		const readyTask = startLoader("Loading CaseConnect");
 		const onReady = () => {
-			try {
-				init();
-			} finally {
-				readyTask.stop();
-			}
+			readyTask.stop();
+			safeInit();
 		};
 		document.addEventListener("DOMContentLoaded", onReady, { once: true });
 		cleanups.push(() => {
@@ -2554,6 +2713,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			document.removeEventListener("DOMContentLoaded", onReady);
 		});
 	} else {
-		init();
+		safeInit();
 	}
 })();

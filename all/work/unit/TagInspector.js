@@ -34,26 +34,36 @@
 				else Object.assign(el.style, style);
 			if (onClick) el.addEventListener("click", onClick);
 			for (const [key, value] of Object.entries(props))
-				if (key.startsWith("data-")) el.setAttribute(key, value);
+				if (
+					key.startsWith("data-") ||
+					key.startsWith("aria-") ||
+					key === "role"
+				)
+					el.setAttribute(key, value);
 				else el[key] = value;
 			if (parent) parent.appendChild(el);
 			return el;
 		},
-		setupCopy(element, text, successMsg = "✓ Copied!") {
+		setupCopy(element, text, statusEl, successMsg = "✓ Copied!") {
 			let timer;
+			onTeardown(() => clearTimeout(timer));
 			element.addEventListener("click", async () => {
 				try {
 					await navigator.clipboard.writeText(text);
 				} catch (err) {
 					return console.error("Copy failed", err);
 				}
+				if (tornDown) return;
 				element.dataset.origText ||= element.textContent;
 				element.textContent = successMsg;
 				element.classList.add("is-copied");
+				if (statusEl) statusEl.textContent = `Copied ${text}`;
 				clearTimeout(timer);
 				timer = setTimeout(() => {
 					element.textContent = element.dataset.origText;
 					element.classList.remove("is-copied");
+					if (statusEl?.textContent === `Copied ${text}`)
+						statusEl.textContent = "";
 				}, 1500);
 			});
 		},
@@ -111,23 +121,37 @@
 		init() {
 			window.__TDCX_FEATURE__ = "TagInspector";
 			const tags = TagInspector.scanTags();
+			const prevFocus = document.activeElement;
 			$("#apple-gtag-overlay")?.remove();
-			$("#ti-styles")?.remove();
-			if (!$("#ti-font")) {
-				const fontLink = document.createElement("link");
-				fontLink.id = "ti-font";
-				fontLink.rel = "stylesheet";
-				fontLink.href =
-					"https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap";
-				(document.head || document.documentElement).appendChild(fontLink);
-			}
+			// Keep font stylesheet in Light DOM so @font-face resolves inside Shadow DOM.
+			$("#ti-font")?.remove();
+			const fontLink = document.createElement("link");
+			fontLink.id = "ti-font";
+			fontLink.rel = "stylesheet";
+			fontLink.href =
+				"https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&display=swap";
+			(document.head || document.documentElement).appendChild(fontLink);
+			onTeardown(() => fontLink.remove());
 
 			const host = document.createElement("ti-overlay");
 			host.id = "apple-gtag-overlay";
+			// Stay one layer under bookmark.js's #omnitool-loader-status (2147483647).
 			host.style.cssText =
-				"all:initial !important;position:fixed !important;inset:0 !important;width:100vw !important;height:100vh !important;z-index:2147483647 !important;display:block !important;margin:0 !important;padding:0 !important;border:0 !important;background:transparent !important;pointer-events:auto !important;";
+				"all:initial !important;position:fixed !important;inset:0 !important;width:100% !important;height:100% !important;z-index:2147483646 !important;display:block !important;margin:0 !important;padding:0 !important;border:0 !important;background:transparent !important;pointer-events:auto !important;";
 			(document.documentElement || document.body).appendChild(host);
-			onTeardown(() => host.remove());
+			onTeardown(() => {
+				host.remove();
+				if (
+					prevFocus &&
+					prevFocus !== document.body &&
+					prevFocus.isConnected &&
+					typeof prevFocus.focus === "function"
+				) {
+					try {
+						prevFocus.focus({ preventScroll: true });
+					} catch {}
+				}
+			});
 
 			const shadow = host.attachShadow({ mode: "open" });
 			const styleEl = document.createElement("style");
@@ -136,12 +160,13 @@
                     all: initial !important;
                     position: fixed !important;
                     inset: 0 !important;
-                    width: 100vw !important;
-                    height: 100vh !important;
-                    z-index: 2147483647 !important;
+                    width: 100% !important;
+                    height: 100% !important;
+                    z-index: 2147483646 !important;
                     display: block !important;
-                    font-family: "Exo 2", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+                    font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
                     font-size: 16px !important;
+                    font-weight: 500 !important;
                     line-height: 1.4 !important;
                     color: #1D1D1F !important;
                     text-align: left !important;
@@ -149,17 +174,28 @@
                 }
                 *, *::before, *::after {
                     box-sizing: border-box !important;
-                    font-family: "Exo 2", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+                    font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+                }
+                .ti-sr {
+                    position: absolute !important;
+                    width: 1px !important;
+                    height: 1px !important;
+                    padding: 0 !important;
+                    margin: -1px !important;
+                    overflow: hidden !important;
+                    clip: rect(0, 0, 0, 0) !important;
+                    white-space: nowrap !important;
+                    border: 0 !important;
                 }
                 .ti-mask {
                     position: fixed !important;
                     inset: 0 !important;
-                    width: 100vw !important;
-                    height: 100vh !important;
+                    width: 100% !important;
+                    height: 100% !important;
                     margin: 0 !important;
                     padding: 16px !important;
                     background-color: rgba(0, 0, 0, 0.55) !important;
-                    z-index: 2147483647 !important;
+                    z-index: 2147483646 !important;
                     display: flex !important;
                     align-items: center !important;
                     justify-content: center !important;
@@ -171,7 +207,7 @@
                     border-radius: 20px !important;
                     padding: 24px !important;
                     margin: 0 !important;
-                    width: 90% !important;
+                    width: 100% !important;
                     max-width: 420px !important;
                     max-height: 80vh !important;
                     box-shadow: 0 12px 40px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04) !important;
@@ -180,7 +216,16 @@
                     flex-direction: column !important;
                     gap: 16px !important;
                 }
+                .ti-modal:focus {
+                    outline: none !important;
+                }
+                button:focus-visible {
+                    outline: 2px solid #0071E3 !important;
+                    outline-offset: 2px !important;
+                }
                 .ti-body {
+                    flex: 1 1 auto !important;
+                    min-height: 0 !important;
                     overflow-y: auto !important;
                     overflow-x: hidden !important;
                     max-height: 50vh !important;
@@ -195,7 +240,7 @@
                 }
                 .ti-empty {
                     text-align: center !important;
-                    color: #86868B !important;
+                    color: #6E6E73 !important;
                     padding: 32px 16px !important;
                     margin: 0 !important;
                     font-size: 14px !important;
@@ -210,6 +255,7 @@
                 }
                 table {
                     width: 100% !important;
+                    table-layout: fixed !important;
                     border-collapse: collapse !important;
                     border-spacing: 0 !important;
                     margin: 0 !important;
@@ -226,14 +272,16 @@
                     line-height: 1.3 !important;
                     text-transform: uppercase !important;
                     letter-spacing: 0.5px !important;
-                    color: #86868B !important;
+                    color: #6E6E73 !important;
                     vertical-align: middle !important;
                 }
                 td {
                     padding: 12px 16px !important;
                     vertical-align: middle !important;
+                    min-width: 0 !important;
                 }
                 th:last-child, td:last-child {
+                    width: 124px !important;
                     text-align: right !important;
                 }
                 .ti-row {
@@ -247,20 +295,33 @@
                     display: inline-flex !important;
                     align-items: center !important;
                     justify-content: center !important;
+                    max-width: 100% !important;
                     font-weight: 600 !important;
                     font-size: 12px !important;
+                    font-variant-numeric: tabular-nums !important;
                     line-height: 1.4 !important;
-                    border-radius: 9999px !important;
+                    border-radius: 22px !important;
                     padding: 4px 12px !important;
                     margin: 0 !important;
                     cursor: pointer !important;
-                    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
-                    white-space: nowrap !important;
+                    color: var(--tag-color, #374151) !important;
+                    background-color: var(--tag-bg, rgba(243, 244, 246, 0.6)) !important;
+                    border: 1px solid var(--tag-border, rgba(229, 231, 235, 0.8)) !important;
+                    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease !important;
+                    white-space: normal !important;
+                    overflow-wrap: anywhere !important;
+                    text-align: left !important;
                     letter-spacing: 0.3px !important;
                     text-transform: none !important;
                 }
                 .ti-tag:hover { transform: scale(1.02) !important; }
                 .ti-tag:active { transform: scale(0.97) !important; }
+                .ti-tag.is-copied {
+                    color: #FFFFFF !important;
+                    background-color: #15803D !important;
+                    border-color: #166534 !important;
+                    box-shadow: 0 2px 8px rgba(21, 128, 61, 0.28) !important;
+                }
                 .ti-btn {
                     appearance: none !important;
                     display: inline-flex !important;
@@ -284,7 +345,7 @@
                     background-color: #0071E3 !important;
                     color: #ffffff !important;
                     box-shadow: 0 2px 8px rgba(0, 113, 227, 0.2) !important;
-                    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+                    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease, box-shadow 0.2s ease !important;
                     text-transform: none !important;
                     letter-spacing: 0.2px !important;
                 }
@@ -298,6 +359,8 @@
                     display: flex !important;
                     justify-content: space-between !important;
                     align-items: center !important;
+                    gap: 8px !important;
+                    flex-wrap: wrap !important;
                     padding: 4px 0 0 0 !important;
                     margin: 0 !important;
                 }
@@ -318,7 +381,7 @@
                     border-radius: 9999px !important;
                     background-color: rgba(0, 0, 0, 0.05) !important;
                     color: #1D1D1F !important;
-                    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+                    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease !important;
                     white-space: nowrap !important;
                     text-transform: none !important;
                 }
@@ -341,7 +404,7 @@
                     border-radius: 9999px !important;
                     background-color: #FFFFFF !important;
                     color: #1D1D1F !important;
-                    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+                    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease, border-color 0.2s ease !important;
                     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.02) !important;
                     white-space: nowrap !important;
                     text-transform: none !important;
@@ -351,17 +414,86 @@
                     border-color: rgba(0, 0, 0, 0.15) !important;
                 }
                 .ti-close:active { transform: scale(0.96) !important; }
+                @media (pointer: coarse) {
+                    .ti-tag {
+                        min-height: 44px !important;
+                        padding: 8px 14px !important;
+                    }
+                    .ti-btn {
+                        height: 44px !important;
+                        min-height: 44px !important;
+                        max-height: none !important;
+                    }
+                    .ti-gear, .ti-close {
+                        height: 44px !important;
+                        min-height: 44px !important;
+                    }
+                }
+                @media (max-width: 480px) {
+                    .ti-mask {
+                        padding: 12px !important;
+                    }
+                    .ti-modal {
+                        padding: 16px !important;
+                        gap: 12px !important;
+                        max-height: calc(100vh - 24px) !important;
+                        max-height: calc(100dvh - 24px) !important;
+                    }
+                    th, td {
+                        padding: 10px 12px !important;
+                    }
+                    th:last-child, td:last-child {
+                        width: 116px !important;
+                    }
+                }
+                @media (prefers-reduced-motion: reduce) {
+                    *, *::before, *::after {
+                        animation: none !important;
+                        scroll-behavior: auto !important;
+                    }
+                    .ti-row, .ti-tag, .ti-btn, .ti-gear, .ti-close {
+                        transition: none !important;
+                    }
+                    .ti-tag:hover, .ti-tag:active,
+                    .ti-btn:hover, .ti-btn:active,
+                    .ti-gear:active, .ti-close:active {
+                        transform: none !important;
+                    }
+                }
             `;
 			shadow.appendChild(styleEl);
+
+			const close = () => G.teardown();
+			const onKeyDown = (e) => {
+				if (e.key !== "Escape") return;
+				e.preventDefault();
+				e.stopPropagation();
+				close();
+			};
+			document.addEventListener("keydown", onKeyDown, true);
+			onTeardown(() =>
+				document.removeEventListener("keydown", onKeyDown, true),
+			);
 
 			const overlay = Utils.createEl("div", {
 				className: "ti-mask",
 				parent: shadow,
-				onClick: (e) => e.target === overlay && G.teardown(),
+				onClick: (e) => e.target === overlay && close(),
 			});
 			const modal = Utils.createEl("div", {
 				className: "ti-modal",
+				role: "dialog",
+				"aria-modal": "true",
+				"aria-label": "Tag Inspector",
+				tabIndex: -1,
 				parent: overlay,
+			});
+			const statusRegion = Utils.createEl("div", {
+				className: "ti-sr",
+				role: "status",
+				"aria-live": "polite",
+				"aria-atomic": "true",
+				parent: modal,
 			});
 			const container = Utils.createEl("div", {
 				className: "ti-body",
@@ -390,15 +522,17 @@
 					});
 					const tdTag = Utils.createEl("td", { parent: row });
 					const tagBtn = Utils.createEl("button", {
+						type: "button",
 						parent: tdTag,
 						className: "ti-tag",
 						text: tag,
 						title: "Click to copy",
-						style: `color: ${meta.color} !important; background-color: ${meta.bg} !important; border: 1px solid ${meta.border} !important;`,
+						style: `--tag-color: ${meta.color}; --tag-bg: ${meta.bg}; --tag-border: ${meta.border};`,
 					});
-					Utils.setupCopy(tagBtn, tag);
+					Utils.setupCopy(tagBtn, tag, statusRegion);
 					const tdAction = Utils.createEl("td", { parent: row });
 					Utils.createEl("button", {
+						type: "button",
 						parent: tdAction,
 						className: "ti-btn",
 						text: meta.label,
@@ -417,6 +551,7 @@
 				parent: modal,
 			});
 			Utils.createEl("button", {
+				type: "button",
 				parent: footer,
 				className: "ti-gear",
 				text: "Gearloose ↗",
@@ -427,11 +562,13 @@
 					),
 			});
 			Utils.createEl("button", {
+				type: "button",
 				parent: footer,
 				className: "ti-close",
 				text: "Close",
-				onClick: () => G.teardown(),
+				onClick: close,
 			});
+			modal.focus({ preventScroll: true });
 		},
 	};
 	// ============================================================================
@@ -448,11 +585,8 @@
 	if (document.readyState === "loading") {
 		const readyTask = G.loader?.start?.("Loading TagInspector");
 		const onReady = () => {
-			try {
-				start();
-			} finally {
-				readyTask?.stop();
-			}
+			readyTask?.stop();
+			start();
 		};
 		document.addEventListener("DOMContentLoaded", onReady, { once: true });
 		onTeardown(() => {
