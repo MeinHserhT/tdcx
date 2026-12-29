@@ -867,6 +867,7 @@
 #cm-root .cm-list::-webkit-scrollbar-thumb { background-color: #A1A1AA; border-radius: 9999px; }
 #cm-root .cm-group { display: flex; gap: 8px; align-items: flex-start; }
 #cm-root .grp-lbl { flex-shrink: 0; width: 62px; text-align: left; font-size: 11px; font-weight: 600; line-height: 1.25; color: var(--cm-muted); letter-spacing: 0.1px; padding: 4px 2px 4px 6px; border-left: 2px solid var(--cm-border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+#cm-root .grp-lbl.is-me-grp { color: #0055AA; border-left-color: #0055AA; }
 #cm-root .grp-stack { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 #cm-root .cm-row { appearance: none; -webkit-appearance: none; border: 0; margin: 0; text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; position: relative; z-index: 1; width: 100%; min-width: 0; user-select: none; transition: background-color 140ms ease, box-shadow 140ms ease, transform 140ms ease; }
 #cm-root .cm-row.is-full { display: grid; grid-template-columns: minmax(0, 1fr) 68px 68px 20px; gap: 6px; padding: 6px 10px; }
@@ -885,9 +886,10 @@
 #cm-root .cm-row.is-me .row-name { color: #0055AA; }
 #cm-root .row-right { position: relative; z-index: 1; display: flex; align-items: center; gap: 6px; text-align: right; flex-shrink: 0; }
 #cm-root .row-meta { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
+#cm-root .row-time-line { display: inline-flex; align-items: baseline; justify-content: flex-end; gap: 4px; white-space: nowrap; }
 #cm-root .row-col { position: relative; z-index: 1; display: flex; flex-direction: column; justify-content: center; text-align: center; min-width: 0; }
 #cm-root .row-time, #cm-root .row-subtime { font-size: 11.5px; font-weight: 600; color: var(--cm-ink); font-variant-numeric: tabular-nums; letter-spacing: -0.2px; line-height: 1.25; white-space: nowrap; }
-#cm-root .row-subtime { display: block; font-size: 10px; font-weight: 500; color: var(--cm-muted); }
+#cm-root .row-subtime { font-size: 10px; font-weight: 500; color: var(--cm-muted); }
 #cm-root .cm-row.is-over .row-time-main { color: #B91C1C; font-weight: 700; }
 #cm-root .row-status-line { display: inline-flex; align-items: center; gap: 4px; margin-top: 1px; min-width: 0; max-width: 100%; }
 #cm-root .row-status { font-size: 10px; font-weight: 700; letter-spacing: 0.15px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--cm-muted); }
@@ -912,7 +914,7 @@
 @media (max-height: 540px) { #cm-root .cm-body { overflow-y: auto; } #cm-root .cm-teams { overflow: visible; flex: 0 0 auto; } #cm-root .cm-teams.has-both #cm-card-lm { max-height: none; } #cm-root .cm-list { max-height: 220px; } }
 @media (max-width: 768px) and (min-width: 481px) { #cm-root { padding: 48px 12px 12px 12px; } }
 @media (max-width: 480px) { #cm-root { padding: 10px; align-items: stretch; } #cm-root .cm-wrap, #cm-root .cm-wrap.cm-full { width: 100%; } #cm-root .cm-teams { padding: 8px; gap: 8px; } #cm-root .cm-card { padding: 9px; } #cm-root .cm-mini { right: 10px; bottom: 10px; } }
-@media (max-width: 440px) { #cm-root #cm-layout-seg { display: none; } #cm-root .cm-group { flex-direction: column; gap: 4px; } #cm-root .grp-lbl { width: auto; max-width: 100%; margin-top: 0; padding: 1px 0 1px 6px; } #cm-root .grp-stack { width: 100%; } }
+@media (max-width: 440px) { #cm-root #cm-layout-seg { display: none; } #cm-root .cm-group { flex-direction: column; gap: 4px; } #cm-root .grp-lbl { width: auto; max-width: 100%; margin-top: 0; padding: 1px 0 1px 6px; } #cm-root .grp-stack { width: 100%; } #cm-root .cm-cols { padding: 0 0 4px 0; } #cm-root .col-spacer { display: none; } #cm-root .col-grid, #cm-root .cm-row.is-full { grid-template-columns: minmax(0, 1fr) 58px 58px 20px; } }
 @media (max-width: 390px) { #cm-root .cm-updated { display: none; } }
 @media (max-width: 340px) { #cm-root .cm-stats { gap: 3px; } #cm-root .cm-pill { padding: 2px 5px; font-size: 9.5px; } }
 @media (pointer: coarse) { #cm-root .cm-actions { gap: 6px; } #cm-root .cm-btn, #cm-root .cm-icon-btn, #cm-root .cm-seg { height: 44px; } #cm-root .cm-seg-btn { height: 40px; padding: 0 10px; } #cm-root .cm-icon-btn { width: 44px; } #cm-root .cm-row { min-height: 44px; } #cm-root .cm-mini { height: 44px; padding: 0 14px; } }
@@ -932,12 +934,17 @@
         const me =
             $("[alt='profile photo']")?.src?.match(/photos\/([^/?]+)/)?.[1] ??
             "Unknown";
-        let full = me.toLowerCase() !== "vongoc";
-        try {
-            const saved = localStorage.getItem(LAYOUT_KEY);
-            if (saved === "full") full = true;
-            else if (saved === "compact") full = false;
-        } catch {}
+        const meKey = me !== "Unknown" ? me.toLowerCase() : "";
+        const isMeAgent = (a) => Boolean(meKey) && a.ldap.toLowerCase() === meKey;
+        const isVongoc = meKey === "vongoc";
+        let full = !isVongoc;
+        if (isVongoc) {
+            try {
+                const saved = localStorage.getItem(LAYOUT_KEY);
+                if (saved === "full") full = true;
+                else if (saved === "compact") full = false;
+            } catch {}
+        }
 
         let minimized = false;
         let stale = false;
@@ -953,7 +960,7 @@
         };
 
         const narrowMQ = window.matchMedia?.("(max-width: 440px)") || null;
-        const isFullView = () => full && !narrowMQ?.matches;
+        const isFullView = () => !isVongoc || (full && !narrowMQ?.matches);
 
         const clickVideoToggle = () => {
             if (videoToggleClicked) return true;
@@ -973,6 +980,12 @@
         $("#cm-root")?.remove();
         const root = document.createElement("div");
         root.id = "cm-root";
+        const layoutSegHtml = isVongoc
+            ? `<div class="cm-seg" id="cm-layout-seg" role="group" aria-label="Layout density" hidden>
+                            <button type="button" class="cm-seg-btn" data-layout="compact" aria-pressed="false" title="Compact view (v)">Compact</button>
+                            <button type="button" class="cm-seg-btn" data-layout="full" aria-pressed="false" title="Detailed view (v)">Detailed</button>
+                        </div>`
+            : "";
         root.innerHTML = toSafeHTML(`
             <aside class="cm-wrap" id="cm-wrap-shell" role="complementary" aria-label="Team Status Dashboard">
                 <header class="cm-topbar">
@@ -982,10 +995,7 @@
                         <span class="cm-updated" id="cm-updated-at" title="Last refreshed">--:--</span>
                     </div>
                     <div class="cm-actions">
-                        <div class="cm-seg" id="cm-layout-seg" role="group" aria-label="Layout density" hidden>
-                            <button type="button" class="cm-seg-btn" data-layout="compact" aria-pressed="false" title="Compact view (v)">Compact</button>
-                            <button type="button" class="cm-seg-btn" data-layout="full" aria-pressed="false" title="Detailed view (v)">Detailed</button>
-                        </div>
+                        ${layoutSegHtml}
                         <button type="button" class="cm-icon-btn" id="cm-minimize" aria-label="Minimize dashboard" title="Minimize (Esc)">${dashSvg("minimize", 14)}</button>
                         <button type="button" class="cm-icon-btn cm-close" id="cm-close" aria-label="Close dashboard" title="Close Dash">${dashSvg("close", 14)}</button>
                     </div>
@@ -1005,8 +1015,8 @@
                         <button type="button" class="cm-btn" id="cm-refresh-btn" hidden>Retry</button>
                     </div>
                     <div class="cm-teams" id="cm-teams" hidden>
-                        ${cardHtml("lm", "LM Team Status")}
-                        ${cardHtml("bau", "BAU Team Status")}
+                        ${cardHtml("lm", "LM Status")}
+                        ${cardHtml("bau", "BAU Status")}
                     </div>
                 </div>
             </aside>
@@ -1026,13 +1036,16 @@
         const isOnCall = (k) => k === "phone" || k === "video";
         const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
         const groupLabelOf = (a) =>
-            isOnCall(a.statusKey)
-                ? "On Call"
-                : a.statusKey.includes("break")
-                  ? capFirst(a.statusKey.split("-")[0])
-                  : a.displayStatus;
-        // Share priority 2 across video/phone so me sorts first inside "On Call".
-        const groupPrio = (a) => (isOnCall(a.statusKey) ? 2 : a.st.prio);
+            isMeAgent(a)
+                ? "You"
+                : isOnCall(a.statusKey)
+                  ? "On Call"
+                  : a.statusKey.includes("break")
+                    ? capFirst(a.statusKey.split("-")[0])
+                    : a.displayStatus;
+        // Pin me above all status groups; share priority 2 across video/phone inside "On Call".
+        const groupPrio = (a) =>
+            isMeAgent(a) ? 0 : isOnCall(a.statusKey) ? 2 : a.st.prio;
 
         const announce = (msg) => {
             const node = q("#cm-announce");
@@ -1061,13 +1074,13 @@
                 box.hidden = true;
                 skel.hidden = true;
                 teams.hidden = false;
-                seg.hidden = false;
+                if (seg) seg.hidden = false;
                 return;
             }
             q("#cm-state-msg").textContent = msg;
             skel.hidden = !loading;
             teams.hidden = true;
-            seg.hidden = true;
+            if (seg) seg.hidden = true;
             const btn = q("#cm-refresh-btn");
             btn.hidden = !btnText;
             if (btnText) btn.textContent = btnText;
@@ -1133,7 +1146,7 @@
             }
         };
         const setLayout = (nextFull) => {
-            if (full === Boolean(nextFull)) return;
+            if (!isVongoc || full === Boolean(nextFull)) return;
             full = Boolean(nextFull);
             try {
                 localStorage.setItem(LAYOUT_KEY, full ? "full" : "compact");
@@ -1174,9 +1187,13 @@
             for (const a of agents) {
                 if (a.statusKey === "active") act++;
                 else if (isOnCall(a.statusKey)) phn++;
+                const isMe = isMeAgent(a);
                 const label = groupLabelOf(a);
-                if (groups.at(-1)?.label !== label)
-                    groups.push({ label, rows: [] });
+                if (
+                    groups.at(-1)?.label !== label ||
+                    groups.at(-1)?.isMe !== isMe
+                )
+                    groups.push({ label, isMe, rows: [] });
                 groups.at(-1).rows.push(a);
             }
 
@@ -1199,7 +1216,7 @@
             const structKey = `${useFull ? 1 : 0}|${groups
                 .map(
                     (g) =>
-                        `${g.label}:${g.rows
+                        `${g.isMe ? 1 : 0}:${g.label}:${g.rows
                             .map(
                                 (a) =>
                                     `${a.ldap}\0${a.statusKey}\0${a.displayStatus}\0${a.s1}\0${a.s2}\0${a.img}\0${a.isOver ? 1 : 0}`,
@@ -1220,7 +1237,7 @@
                             rowEl.style.setProperty("--progress", pct);
                         rowEl.setAttribute(
                             "aria-label",
-                            rowAriaLabel(a, a.ldap === me),
+                            rowAriaLabel(a, isMeAgent(a)),
                         );
                         rowEl.title = rowTitle(a);
                         if (useFull) {
@@ -1257,7 +1274,7 @@
                             (a.secs / a.st.max) * 100,
                             100,
                         ).toFixed(1);
-                        const isMe = a.ldap === me;
+                        const isMe = isMeAgent(a);
                         const isAct = a.statusKey === "active";
                         const icons =
                             (a.st.ico ? img(a.st.ico, a.displayStatus) : "") +
@@ -1278,11 +1295,11 @@
                         const ds = `<span class="row-status-line"><span class="row-status">${esc(a.displayStatus)}</span>${overBadge}</span>`;
                         const inner = useFull
                             ? `<span class="row-left">${av}<span class="row-info">${nm}${ds}</span></span><span class="row-col"><span class="row-time row-time-main">${esc(a.lastChange || "-")}</span></span><span class="row-col"><span class="row-time">${esc(a.inState || "-")}</span></span><span class="row-ico">${icons}</span>`
-                            : `<span class="row-left">${av}${nm}</span><span class="row-right"><span class="row-meta"><span class="row-time row-time-main">${esc(a.lastChange || "-")}</span><span class="row-subtime">(${esc(a.inState || "-")})</span>${ds}</span>${icons}</span>`;
+                            : `<span class="row-left">${av}${nm}</span><span class="row-right"><span class="row-meta"><span class="row-time-line"><span class="row-time row-time-main">${esc(a.lastChange || "-")}</span><span class="row-subtime">(${esc(a.inState || "-")})</span></span>${ds}</span>${icons}</span>`;
                         return `<button type="button" class="cm-row st-${a.statusKey}${a.isOver ? " is-over" : ""}${isMe ? " is-me" : ""}${useFull ? " is-full" : ""}" style="--progress: ${pct}%; --st-color: ${a.st.color}; --st-track: ${a.st.track};" data-ldap="${esc(a.ldap)}" aria-label="${esc(rowAriaLabel(a, isMe))}" title="${esc(rowTitle(a))}">${inner}</button>`;
                     })
                     .join("");
-                html += `<div class="cm-group"><div class="grp-lbl">${esc(g.label)}</div><div class="grp-stack">${rowsHtml}</div></div>`;
+                html += `<div class="cm-group"><div class="grp-lbl${g.isMe ? " is-me-grp" : ""}">${esc(g.label)}</div><div class="grp-stack">${rowsHtml}</div></div>`;
             }
 
             listEl.innerHTML = toSafeHTML(html);
@@ -1365,7 +1382,6 @@
                         (a, b) =>
                             groupPrio(a) - groupPrio(b) ||
                             groupLabelOf(a).localeCompare(groupLabelOf(b)) ||
-                            (b.ldap === me) - (a.ldap === me) ||
                             a.st.prio - b.st.prio ||
                             b.secs - a.secs,
                     );
@@ -1588,9 +1604,10 @@
                         : "Team Status expanded",
                 );
             } else if (
+                isVongoc &&
                 (e.key === "v" || e.key === "V") &&
                 !minimized &&
-                q("#cm-layout-seg")?.offsetParent !== null
+                Boolean(q("#cm-layout-seg")?.offsetParent)
             ) {
                 e.preventDefault();
                 setLayout(!full);
