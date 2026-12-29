@@ -553,34 +553,12 @@
             .replace(/(\d+)\s*([dhms])/gi, "$1 $2")
             .replace(/\s+/g, " ")
             .trim();
-    const parseSecs = (s) =>
-        [...String(s || "").matchAll(/(\d+)\s*([dhms])/gi)].reduce(
-            (a, m) =>
-                a +
-                parseInt(m[1], 10) *
-                    ({ d: 86400, h: 3600, m: 60, s: 1 }[m[2].toLowerCase()] ||
-                        0),
-            0,
-        );
-    const fmtLimit = (secs) =>
-        secs >= 3600 && secs % 3600 === 0
-            ? `${secs / 3600}h`
-            : `${Math.round(secs / 60)}m`;
-    const fmtClock = (d = new Date()) =>
-        [d.getHours(), d.getMinutes(), d.getSeconds()]
-            .map((n) => String(n).padStart(2, "0"))
-            .join(":");
     const stateOf = (cell) =>
         (cell?.textContent?.match(/[a-zA-Z][a-zA-Z\s]*/)?.[0] || "")
             .trim()
             .toLowerCase()
             .replace(/\s+/g, "-");
     const txt = (cell) => cell?.textContent?.trim() || "";
-    const initialsOf = (name) =>
-        String(name || "?")
-            .replace(/[^a-zA-Z0-9]/g, "")
-            .slice(0, 2)
-            .toUpperCase() || "?";
 
     const cardHtml = (key, title) => {
         const pill = (cls, id, tip, lbl) =>
@@ -594,7 +572,6 @@
 #cm-root.is-minimized { background-color: transparent; }
 #cm-root, #cm-root * { box-sizing: border-box; font-family: inherit; }
 #cm-root [hidden] { display: none !important; }
-#cm-root .cm-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 #cm-root button { cursor: pointer; color: inherit; }
 #cm-root button:disabled { cursor: not-allowed; opacity: 0.6; }
 #cm-root button:focus-visible { outline: 2px solid var(--cm-focus); outline-offset: -2px; }
@@ -609,7 +586,6 @@
 #cm-root .cm-live-dot.is-stale { background: #C2410C; }
 #cm-root .cm-live-dot.is-idle { background: #71717A; }
 #cm-root .cm-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--cm-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#cm-root .cm-updated { font-size: 11px; font-weight: 600; color: var(--cm-muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
 #cm-root .cm-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
 #cm-root .cm-seg { display: inline-flex; align-items: center; height: 28px; padding: 1px; background: #E4E4E7; border: 1px solid var(--cm-btn-border); border-radius: 7px; }
 #cm-root .cm-seg-btn { display: inline-flex; align-items: center; justify-content: center; height: 24px; padding: 0 7px; border: 0; border-radius: 5px; background: transparent; color: #3F3F46; font-size: 11px; font-weight: 600; white-space: nowrap; transition: background-color 140ms ease, color 140ms ease; }
@@ -694,7 +670,6 @@
 #cm-root .cm-wrap.cm-drop-3 .row-meta { min-width: 0; overflow: hidden; }
 #cm-root .cm-wrap.cm-drop-4 .row-subtime { display: none; }
 #cm-root .cm-wrap.cm-tb-noseg #cm-layout-seg { display: none; }
-#cm-root .cm-wrap.cm-tb-noclock .cm-updated { display: none; }
 #cm-root .cm-wrap.cm-tb-notitle .cm-title { display: none; }
 #cm-root .cm-mini { position: fixed; right: 16px; bottom: 16px; z-index: 2147483641; pointer-events: auto; display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; background: var(--cm-bg); border: 1px solid var(--cm-btn-border); border-radius: 9999px; box-shadow: 0 8px 24px rgba(24, 24, 27, 0.14), 0 1px 3px rgba(24, 24, 27, 0.08); color: var(--cm-ink); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #cm-root .cm-mini:hover { background: #F4F4F5; border-color: #3F3F46; }
@@ -718,7 +693,6 @@
         const { wait, cancel: cancelWait } = makeWait();
         let isLocating = false;
         let refreshTimer = null;
-        let announceTimer = null;
         let activeTask = null;
 
         let meKey = "";
@@ -752,7 +726,6 @@
         let videoToggleClicked = false;
         let styleEl = null;
         let root = null;
-        let onViewportChange = null;
         let onKeyDown = null;
         let forceCompact = false;
         let resizeObs = null;
@@ -770,7 +743,6 @@
             minNameW: 60,
             rightFullW: 0,
             titleW: 84,
-            clockW: 36,
             segW: 0,
         };
 
@@ -780,7 +752,6 @@
             cancelled = true;
             cancelWait();
             clearTimeout(refreshTimer);
-            clearTimeout(announceTimer);
             for (const id of copyTimers.values()) clearTimeout(id);
             copyTimers.clear();
             clearInterval(heartbeat);
@@ -794,8 +765,6 @@
             clearTimeout(timer);
             timer = null;
             if (onKeyDown) window.removeEventListener("keydown", onKeyDown);
-            if (onViewportChange)
-                window.removeEventListener("resize", onViewportChange);
             activeTask?.stop();
             activeTask = null;
             root?.remove();
@@ -827,7 +796,6 @@
                     <div class="cm-brand">
                         <span class="cm-live-dot is-idle" id="cm-live-dot" role="img" aria-label="Status: waiting for agent table" title="Waiting for CaseMon2 agent table"></span>
                         <h2 class="cm-title">Team Status</h2>
-                        <span class="cm-updated" id="cm-updated-at" title="Last refreshed">--:--</span>
                     </div>
                     <div class="cm-actions">
                         <div class="cm-seg" id="cm-layout-seg" role="group" aria-label="Layout density" hidden>
@@ -864,7 +832,6 @@
                 <span id="cm-mini-text">Team Status</span>
                 <span class="cm-mini-exp" aria-hidden="true">${dashSvg("expand", 13)}</span>
             </button>
-            <span class="cm-sr-only" id="cm-announce" role="status" aria-live="polite"></span>
         `);
         document.body.appendChild(root);
 
@@ -872,28 +839,20 @@
         const img = (id, alt) =>
             `<img src="${CDN}${id}.png" width="16" height="16" alt="${esc(alt)}" title="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer" />`;
         const isOnCall = (k) => k === "phone" || k === "video";
-        const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
         const groupLabelOf = (a) =>
             isMeAgent(a)
                 ? "You"
                 : isOnCall(a.statusKey)
                   ? "On Call"
                   : a.statusKey.includes("break")
-                    ? capFirst(a.statusKey.split("-")[0])
+                    ? a.statusKey
+                          .split("-")[0]
+                          .replace(/^[a-z]/, (c) => c.toUpperCase())
                     : a.displayStatus;
         // Pin me above all status groups; share priority 2 across video/phone inside "On Call".
         const groupPrio = (a) =>
             isMeAgent(a) ? 0 : isOnCall(a.statusKey) ? 2 : a.st.prio;
 
-        const announce = (msg) => {
-            const node = q("#cm-announce");
-            if (!node) return;
-            clearTimeout(announceTimer);
-            node.textContent = "";
-            announceTimer = setTimeout(() => {
-                if (node.isConnected) node.textContent = msg;
-            }, 20);
-        };
         const setBanner = (msg = "") => {
             const b = q("#cm-banner");
             if (!msg) {
@@ -991,7 +950,6 @@
             } catch {}
             syncLayoutBtn();
             update();
-            announce(`Switched to ${full ? "Detailed" : "Compact"} view`);
         };
         const setMinimized = (next) => {
             minimized = Boolean(next);
@@ -1002,22 +960,13 @@
             (minimized ? q("#cm-mini-pill") : q("#cm-minimize"))?.focus?.();
         };
 
-        const rowAriaLabel = (a, isMe) =>
-            [
-                a.ldap,
-                isMe ? "You" : "",
-                a.displayStatus,
-                `last change ${a.lastChange || "unknown"}`,
-                `in state ${a.inState || "unknown"}`,
-                `limit ${fmtLimit(a.st.max)}`,
-                a.isOver ? "overtime" : "",
-                "click to copy LDAP",
-            ]
-                .filter(Boolean)
-                .join(", ");
-
-        const rowTitle = (a) =>
-            `${a.ldap} - ${a.displayStatus} (${a.lastChange || "0s"} / ${fmtLimit(a.st.max)} limit). Click to copy LDAP`;
+        const rowTitle = (a) => {
+            const lim =
+                a.st.max >= 3600 && a.st.max % 3600 === 0
+                    ? `${a.st.max / 3600}h`
+                    : `${Math.round(a.st.max / 60)}m`;
+            return `${a.ldap} - ${a.displayStatus} (${a.lastChange || "0s"} / ${lim} limit). Click to copy LDAP`;
+        };
 
         const renderSection = (agents, suffix) => {
             let act = 0;
@@ -1101,13 +1050,7 @@
                                 timeChanged = true;
                             }
                         }
-                        if (timeChanged) {
-                            rowEl.setAttribute(
-                                "aria-label",
-                                rowAriaLabel(a, isMeAgent(a)),
-                            );
-                            rowEl.title = rowTitle(a);
-                        }
+                        if (timeChanged) rowEl.title = rowTitle(a);
                     }
                     return;
                 }
@@ -1137,7 +1080,12 @@
                         const avImg = a.img
                             ? `<img class="row-avatar" src="${esc(a.img)}" width="24" height="24" alt="" loading="lazy" />`
                             : "";
-                        const av = `<span class="row-av-wrap" aria-hidden="true">${esc(initialsOf(a.ldap))}${avImg}</span>`;
+                        const initials =
+                            a.ldap
+                                .replace(/[^a-zA-Z0-9]/g, "")
+                                .slice(0, 2)
+                                .toUpperCase() || "?";
+                        const av = `<span class="row-av-wrap" aria-hidden="true">${esc(initials)}${avImg}</span>`;
                         const nm = `<span class="row-name">${esc(a.ldap)}</span>`;
                         const overBadge = a.isOver
                             ? '<span class="row-over-tag">Over</span>'
@@ -1146,7 +1094,7 @@
                         const inner = useFull
                             ? `<span class="row-left">${av}<span class="row-info">${nm}${ds}</span></span><span class="row-col"><span class="row-time row-time-main">${esc(a.lastChange || "-")}</span></span><span class="row-col"><span class="row-time">${esc(a.inState || "-")}</span></span><span class="row-ico">${icons}</span>`
                             : `<span class="row-left">${av}${nm}</span><span class="row-right"><span class="row-meta"><span class="row-time-line"><span class="row-time row-time-main">${esc(a.lastChange || "-")}</span><span class="row-subtime">(${esc(a.inState || "-")})</span></span>${ds}</span>${icons}</span>`;
-                        return `<button type="button" class="cm-row st-${a.statusKey}${a.isOver ? " is-over" : ""}${isMe ? " is-me" : ""}${useFull ? " is-full" : ""}" style="--progress: ${pct}%; --st-color: ${a.st.color}; --st-track: ${a.st.track};" data-ldap="${esc(a.ldap)}" aria-label="${esc(rowAriaLabel(a, isMe))}" title="${esc(rowTitle(a))}">${inner}</button>`;
+                        return `<button type="button" class="cm-row st-${a.statusKey}${a.isOver ? " is-over" : ""}${isMe ? " is-me" : ""}${useFull ? " is-full" : ""}" style="--progress: ${pct}%; --st-color: ${a.st.color}; --st-track: ${a.st.track};" data-ldap="${esc(a.ldap)}" title="${esc(rowTitle(a))}">${inner}</button>`;
                     })
                     .join("");
                 html += `<div class="cm-group"><div class="grp-lbl${g.isMe ? " is-me-grp" : ""}">${esc(g.label)}</div><div class="grp-stack">${rowsHtml}</div></div>`;
@@ -1211,7 +1159,17 @@
                             .replace(/\s+/g, "-")
                             .replace(/[^a-z0-9-]/g, "");
                         const rawLast = txt(c[9]);
-                        const secs = parseSecs(rawLast);
+                        const secs = [
+                            ...rawLast.matchAll(/(\d+)\s*([dhms])/gi),
+                        ].reduce(
+                            (a, m) =>
+                                a +
+                                parseInt(m[1], 10) *
+                                    ({ d: 86400, h: 3600, m: 60, s: 1 }[
+                                        m[2].toLowerCase()
+                                    ] || 0),
+                            0,
+                        );
                         const st = Object.hasOwn(STATUS, statusKey)
                             ? STATUS[statusKey]
                             : STATUS.default;
@@ -1253,10 +1211,6 @@
                 );
                 stale = false;
                 setBanner("");
-                const nowClock = fmtClock();
-                const clockEl = q("#cm-updated-at");
-                clockEl.textContent = nowClock.slice(0, 5);
-                clockEl.title = `Last refreshed ${nowClock}`;
                 syncChrome();
                 if (!agents.length) {
                     if (!silentEmpty) {
@@ -1290,7 +1244,6 @@
             "cm-drop-3",
             "cm-drop-4",
             "cm-tb-noseg",
-            "cm-tb-noclock",
             "cm-tb-notitle",
         ];
         const numPx = (v) => parseFloat(v) || 0;
@@ -1304,10 +1257,8 @@
             if (saved.length) wrap.classList.remove(...saved);
 
             const titleEl = q(".cm-title");
-            const clockEl = q("#cm-updated-at");
             const segEl = q("#cm-layout-seg");
             if (titleEl) metrics.titleW = Math.ceil(titleEl.scrollWidth);
-            if (clockEl) metrics.clockW = Math.ceil(clockEl.scrollWidth);
             metrics.segW =
                 segEl && !segEl.hidden ? Math.ceil(segEl.scrollWidth) : 0;
 
@@ -1431,17 +1382,11 @@
                 actGap;
             const tbBaseW = Math.ceil(wrapBorder + tbPad + dotW + actionsBaseW);
             const needTopTitle = tbBaseW + metrics.titleW;
-            const needTopClock =
-                needTopTitle + (metrics.clockW ? metrics.clockW + 6 : 0);
             const needTopSeg =
-                needTopClock + (metrics.segW ? metrics.segW + actGap : 0);
+                needTopTitle + (metrics.segW ? metrics.segW + actGap : 0);
 
             if (!teams || teams.hidden || !metrics.ready) {
                 wrap.classList.toggle("cm-tb-noseg", availWrapW < needTopSeg);
-                wrap.classList.toggle(
-                    "cm-tb-noclock",
-                    availWrapW < needTopClock,
-                );
                 wrap.classList.toggle(
                     "cm-tb-notitle",
                     availWrapW < needTopTitle,
@@ -1546,7 +1491,6 @@
                 "cm-tb-noseg",
                 forceCompact || availWrapW < needTopSeg,
             );
-            wrap.classList.toggle("cm-tb-noclock", availWrapW < needTopClock);
             wrap.classList.toggle("cm-tb-notitle", availWrapW < needTopTitle);
         };
 
@@ -1723,9 +1667,6 @@
                         badge?.remove();
                     }, 1400),
                 );
-                announce(`Copied ${ldap}`);
-            } else {
-                announce(`Could not copy ${ldap}`);
             }
             if (target?.isConnected) {
                 const srcRow = $$("tbody tr", target).find(
@@ -1741,12 +1682,9 @@
             }
         };
 
-        onViewportChange = () => scheduleFit(false);
         if (typeof ResizeObserver === "function") {
             resizeObs = new ResizeObserver(() => scheduleFit(false));
             resizeObs.observe(root);
-        } else {
-            window.addEventListener("resize", onViewportChange);
         }
 
         onKeyDown = (e) => {
@@ -1769,18 +1707,12 @@
                     return;
                 e.preventDefault();
                 setMinimized(true);
-                announce("Team Status minimized");
                 return;
             }
             if (!insideDash || isInput) return;
             if (e.key === "m" || e.key === "M") {
                 e.preventDefault();
                 setMinimized(!minimized);
-                announce(
-                    minimized
-                        ? "Team Status minimized"
-                        : "Team Status expanded",
-                );
             } else if (
                 isVongoc &&
                 (e.key === "v" || e.key === "V") &&
@@ -1799,11 +1731,8 @@
                 stopDash();
                 return;
             }
-            if (!target || !target.isConnected) {
-                const next = $(".agent-table-container");
-                if (next) {
-                    target = next;
-                    attachObserver(target);
+            if (!target?.isConnected) {
+                if (syncTarget()) {
                     update();
                 } else if (!stale) {
                     stale = true;
@@ -1847,16 +1776,15 @@
                     videoToggleClicked = false;
                     clickVideoToggle();
                     update();
-                    announce(`Refreshed at ${fmtClock()}`);
                     const btn = q("#cm-refresh-btn");
                     if (btn && !btn.hidden) {
                         clearTimeout(refreshTimer);
-                        btn.textContent = `Checked ${fmtClock()}`;
+                        btn.textContent = "Checked";
                         refreshTimer = setTimeout(() => {
                             if (
                                 btn.isConnected &&
                                 !btn.hidden &&
-                                btn.textContent.startsWith("Checked ")
+                                btn.textContent === "Checked"
                             )
                                 btn.textContent = "Refresh";
                         }, 1500);
