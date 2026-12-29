@@ -67,70 +67,50 @@
 	};
 
 	// === 2. Utils ===
+	let localTT = null;
 	const getTT = () => {
-		if (G.tt?.createHTML && G.tt?.createScriptURL) return G.tt;
-		const pass = { createHTML: (s) => s, createScriptURL: (s) => s };
-		let policy = null;
+		if (G.tt?.createHTML) return G.tt;
+		if (localTT) return localTT;
+		const pass = { createHTML: (s) => s };
 		if (window.trustedTypes?.createPolicy) {
 			for (const name of ["omnitool", `omnitool-${Date.now()}`, "default"]) {
 				try {
-					policy = window.trustedTypes.createPolicy(name, pass);
-					break;
+					return (localTT = window.trustedTypes.createPolicy(name, pass));
 				} catch { }
 			}
 		}
-		const def = window.trustedTypes?.defaultPolicy;
-		const prev = G.tt;
-		return (G.tt = policy || {
-			createHTML: (s) =>
-				prev?.createHTML
-					? prev.createHTML(s)
-					: def?.createHTML
-						? def.createHTML(s)
-						: s,
-			createScriptURL: (s) =>
-				prev?.createScriptURL
-					? prev.createScriptURL(s)
-					: def?.createScriptURL
-						? def.createScriptURL(s)
-						: s,
-		});
+		return (localTT = pass);
 	};
 	const toSafeHTML = (html) => getTT().createHTML(html);
 
-	const makeWait = () => {
-		const pending = new Set();
-		const wait = (ms) => {
-			if (tornDown) return Promise.resolve(false);
-			let entry;
-			const p = new Promise((r) => {
-				entry = {
-					resolve: r,
-					timer: setTimeout(() => {
-						pending.delete(entry);
-						r(true);
-					}, ms),
-				};
-				pending.add(entry);
-			});
-			p.cancel = () => {
-				if (!pending.delete(entry)) return;
-				clearTimeout(entry.timer);
-				entry.resolve(false);
+	const pendingWaits = new Set();
+	const sleep = (ms) => {
+		if (tornDown) return Promise.resolve(false);
+		let entry;
+		const p = new Promise((r) => {
+			entry = {
+				resolve: r,
+				timer: setTimeout(() => {
+					pendingWaits.delete(entry);
+					r(true);
+				}, ms),
 			};
-			return p;
+			pendingWaits.add(entry);
+		});
+		p.cancel = () => {
+			if (!pendingWaits.delete(entry)) return;
+			clearTimeout(entry.timer);
+			entry.resolve(false);
 		};
-		const cancel = () => {
-			for (const entry of [...pending]) {
-				clearTimeout(entry.timer);
-				entry.resolve(false);
-			}
-			pending.clear();
-		};
-		return { wait, cancel };
+		return p;
 	};
-	const { wait: sleep, cancel: cancelWaits } = makeWait();
-	cleanups.push(cancelWaits);
+	cleanups.push(() => {
+		for (const entry of [...pendingWaits]) {
+			clearTimeout(entry.timer);
+			entry.resolve(false);
+		}
+		pendingWaits.clear();
+	});
 	const after = (ms, fn) => {
 		sleep(ms).then((ok) => {
 			if (ok && !tornDown) fn();
@@ -179,20 +159,21 @@
 	};
 	const parseDate = (val) => {
 		if (!val) return null;
-		let d = null;
-		if (+val > 1e11) d = new Date(+val);
-		else {
-			const p = String(val).match(/\d+/g);
-			if (p?.length >= 3) {
-				const ymd = p[0].length === 4;
-				d = new Date(
-					ymd ? +p[0] : +p[2],
-					+p[1] - 1,
-					ymd ? +p[2] : +p[0],
-				);
-			}
+		if (+val > 1e11) {
+			const d = new Date(+val);
+			return isNaN(d) ? null : d;
 		}
-		return d && !isNaN(d) ? d : null;
+		const s = String(val);
+		let y, m, day, match;
+		if ((match = /\b(\d{4})[/-](\d{1,2})[/-](\d{1,2})\b/.exec(s))) {
+			[, y, m, day] = match.map(Number);
+		} else if ((match = /\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b/.exec(s))) {
+			let a, b;
+			[, a, b, y] = match.map(Number);
+			[day, m] = b > 12 && a <= 12 ? [b, a] : [a, b];
+		} else return null;
+		const d = new Date(y, m - 1, day);
+		return d.getFullYear() === y && d.getMonth() === m - 1 && d.getDate() === day ? d : null;
 	};
 
 	const el = (tag, { parent, onClick, style, text, html, ...props } = {}) => {
@@ -215,7 +196,10 @@
 		const r = n.getBoundingClientRect();
 		return r.width > 0 && r.height > 0;
 	};
-	const visibleOr = (sel) => $$(sel).find(isVisible) || $(sel);
+	const visibleOr = (sel) => {
+		const all = $$(sel);
+		return all.find(isVisible) || all[0] || null;
+	};
 
 	const waitFor = async (test, ms = 5000) => {
 		const check = typeof test === "function" ? test : () => $(test);
@@ -263,7 +247,7 @@
 		FLUP_LIST_ITEM: ".li-popup_lstcasefl",
 		TODAY: ".datepicker-grid .today",
 		DEL_BTN: ".qm-del-row, [data-del-row]",
-		DESC: '.qm-desc, [data-qm-desc], [style*="#5f6368"], [style*="95, 99, 104"]',
+		DESC: '.qm-desc, [data-qm-desc], td:first-child > div[style*="#5f6368"], td:first-child > div[style*="95, 99, 104"]',
 		TASK_PICK: ".qm-task-pick, [data-task-pick]",
 		SUBMIT: '[debug-id="submit-button"]',
 		IS_NEW: ".isnew",
@@ -687,18 +671,33 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 `;
 
 	// === 4. Scrapers (read-only) ===
+	const TASK_ALIASES = {
+		"ads enhanced conversions": "Ads - Enhanced Conversions for Web (ECW)",
+		"enhanced conversions": "Ads - Enhanced Conversions for Web (ECW)",
+		ecw: "Ads - Enhanced Conversions for Web (ECW)",
+		ecl: "Ads - Enhanced Conversions for Leads (ECL)",
+		como: "Consent Mode (CoMo)",
+		"google tag": "Google Tag/Google Tag Manager",
+	};
+	const TASK_NORMS = TASK_TYPES.filter((t) => t !== "NA").map((t) => ({
+		t,
+		full: norm(t),
+		base: norm(t.replace(/\(.*?\)/g, "")),
+	}));
 	const matchTaskType = (raw) => {
 		const r = norm(raw);
 		if (!r) return "";
 		if (r === "na") return "NA";
-		if (r === "ads enhanced conversions")
-			return "Ads - Enhanced Conversions for Web (ECW)";
-		const known = TASK_TYPES.find((t) => {
-			if (t === "NA") return false;
-			const nt = norm(t.replace(/\(.*?\)/g, ""));
-			return norm(t) === r || nt.includes(r) || r.includes(nt);
-		});
-		return known || String(raw).trim().replace(/[_\s]+/g, " ").replace(/\b[a-z]/g, (c) => c.toUpperCase());
+		if (TASK_ALIASES[r]) return TASK_ALIASES[r];
+		const exact = TASK_NORMS.find((x) => x.full === r || x.base === r);
+		if (exact) return exact.t;
+		if (r.length >= 4) {
+			const hit =
+				TASK_NORMS.find((x) => ` ${r} `.includes(` ${x.base} `)) ||
+				TASK_NORMS.find((x) => r.length * 2 >= x.base.length && ` ${x.base} `.includes(` ${r} `));
+			if (hit) return hit.t;
+		}
+		return String(raw).trim().replace(/[_\s]+/g, " ").replace(/\b[a-z]/g, (c) => c.toUpperCase());
 	};
 	const isEcTask = (s) => /enhanced conversion|\becw\b|\becl\b/i.test(s || "");
 
@@ -729,6 +728,9 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		return vis.length ? vis : all;
 	};
 
+	const fieldText = (node) =>
+		(typeof node?.value === "string" ? node.value : node?.textContent ?? "").trim();
+
 	const currentFollowUp = () => {
 		const val = visibleOr(SEL.FOLLOW_UP)?.dataset?.valchoice;
 		if (!val || val === "Finish") return "NA";
@@ -741,10 +743,9 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		const apptDate = parseDate(
 			apptEl?.dataset?.valchoice || apptEl?.innerText,
 		);
-		const flupDate = parseDate(currentFollowUp()) || new Date();
 		return Boolean(
 			apptDate &&
-			dayDiff(startOfDay(apptDate), startOfDay(flupDate)) >= 5,
+			dayDiff(startOfDay(apptDate), startOfDay(new Date())) >= 5,
 		);
 	};
 
@@ -755,11 +756,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		const msgNodes = $$(
 			".speakeasy-agent-activity, .message-body-panel, .message-body",
 		).filter(isVisible);
-		const fromMsgs = msgNodes.length
+		const ids = msgNodes.length
 			? extract(msgNodes.map((n) => n.textContent).join("\n"))
-			: [];
-		const ids = fromMsgs.length
-			? fromMsgs
 			: extract(document.body.innerText ?? document.body.textContent);
 		return ids.join(", ") || "NA";
 	};
@@ -770,8 +768,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			?.replace(/\D/g, "")
 			?.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3") || "NA";
 
-	const scrapeDomTasks = () => {
-		const els = visibleOrAll(".form-label")
+	const scrapeDomTasks = (labels = visibleOrAll(".form-label")) => {
+		const els = labels
 			.filter((l) =>
 				/^(Appointment tasks|Case Summary)$/i.test(
 					l.textContent.trim(),
@@ -785,10 +783,9 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					)
 					: [],
 			);
-		const taskEl = visibleOr(SEL.TASKS);
 		const raw = els.length
 			? els.map((e) => e.textContent).join(",")
-			: taskEl?.value || taskEl?.textContent || "";
+			: fieldText(visibleOr(SEL.TASKS));
 		return uniq(
 			raw
 				.split(",")
@@ -837,30 +834,28 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	const CASE_ID_RE = /\b(\d{1,2}-\d{10,20})\b/;
 	const scrapeCaseId = () => {
 		const sources = [
-			location.href,
-			visibleOr('[debug-id="case-id"] .case-id, span.case-id')?.textContent,
-			visibleOr('[data-infocase="case_id"]')?.textContent,
-			visibleOr('[data-infocase="caseId"]')?.textContent,
-			document.title,
-			visibleOr(".above-section")?.innerText,
+			() => location.href,
+			() => visibleOr('[debug-id="case-id"] .case-id, span.case-id')?.textContent,
+			() => visibleOr('[data-infocase="case_id"]')?.textContent,
+			() => visibleOr('[data-infocase="caseId"]')?.textContent,
+			() => document.title,
+			() => visibleOr(".above-section")?.innerText,
 		];
-		for (const src of sources) {
-			const m = src && CASE_ID_RE.exec(src);
+		for (const get of sources) {
+			const m = CASE_ID_RE.exec(get() || "");
 			if (m) return m[1];
 		}
 		return "";
 	};
 
-	const scrapeOverviewField = (labelRe, infoKeys = []) => {
+	const scrapeOverviewField = (labelRe, infoKeys = [], labels = visibleOrAll(".form-label")) => {
 		for (const k of infoKeys) {
-			const node = visibleOr(`[data-infocase="${k}"]`);
-			const val = (node?.value ?? node?.textContent ?? "").trim();
+			const val = fieldText(visibleOr(`[data-infocase="${k}"]`));
 			if (val && val !== "NA") return val;
 		}
-		for (const label of visibleOrAll(".form-label").filter((l) =>
-			labelRe.test(l.textContent.trim()),
-		)) {
+		for (const label of labels) {
 			const labelText = label.textContent.trim();
+			if (!labelRe.test(labelText)) continue;
 			const candidates = label.parentElement
 				? $$(
 						'sanitized-content, [debug-id="html-value"], .form-value, input, textarea',
@@ -871,33 +866,35 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			if (sib && !sib.classList.contains("form-label"))
 				candidates.push(sib);
 			for (const node of candidates) {
-				const val = (node?.value ?? node?.textContent ?? "").trim();
+				const val = fieldText(node);
 				if (val && val !== "NA" && val !== labelText) return val;
 			}
 		}
 		return "";
 	};
 
-	const scrapeAdvertiserName = () =>
-		scrapeOverviewField(/^(Advertiser|Customer|Contact)(\s*Name)?$/i, [
-			"advertiser_name",
-			"customer_name",
-			"contact_name",
-		]);
+	const scrapeAdvertiserName = (labels) =>
+		scrapeOverviewField(
+			/^(Advertiser|Customer|Contact)(\s*Name)?$/i,
+			["advertiser_name", "customer_name", "contact_name"],
+			labels,
+		);
 
-	const scrapeCompanyName = () =>
+	const scrapeCompanyName = (labels) =>
 		scrapeOverviewField(
 			/^(Company|Account|Business|Organization)(\s*Name)?$/i,
 			["company_name", "account_name", "company"],
+			labels,
 		);
 
-	const scrapeWebsiteUrl = () => {
+	const scrapeWebsiteUrl = (labels) => {
 		const raw = visibleOr('[data-infocase_listlink="customer_website"]')
 			?.textContent?.trim();
 		if (raw && raw !== "NA") return raw;
 		return scrapeOverviewField(
 			/^(Website|Company\s*URL|URL|Domain|Site)(\s*URL)?$/i,
 			["website", "website_url", "company_url", "url"],
+			labels,
 		);
 	};
 
@@ -1041,7 +1038,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			meta.reduce((acc, v) => acc || (typeof v === "string" ? CASE_ID_RE.exec(v)?.[1] : ""), "") ||
 			CASE_ID_RE.exec(JSON.stringify(entry[1] || ""))?.[1] ||
 			"";
-		const ts = parseTsMs(meta[3] || meta[11] || 0);
+		const ts = parseTsMs(meta[3]) || parseTsMs(meta[11]);
 		return { sampleId, caseId, timestamp: ts, url: `https://gauge.corp.google.com/evaluation/${sampleId}` };
 	};
 
@@ -1163,6 +1160,19 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		return { items: state.qplusCache, needsGaugeVisit: false };
 	};
 
+	const collectDomQPlus = (caseId, matches, knownIds) => {
+		if (!caseId) return;
+		for (const a of $$(SEL.QPLUS_LINK)) {
+			if (a.closest('[contenteditable="true"], [card-type="case-note"], .editor')) continue;
+			const sid = /evaluation\/([0-9a-f-]{36})/i.exec(a.getAttribute("href") || "")?.[1];
+			if (!sid || !QPLUS_UUID_RE.test(sid)) continue;
+			knownIds?.add(sid);
+			const wrap = a.closest("[data-case-id], .cg-case-item-wrapper, .cg-drawer-container, material-tab-panel");
+			const cid = CASE_ID_RE.exec(wrap?.getAttribute?.("data-case-id") || wrap?.textContent || "")?.[1] || "";
+			if (cid === caseId) upsertQPlus(matches, { sampleId: sid, caseId, timestamp: 0, url: `https://gauge.corp.google.com/evaluation/${sid}` });
+		}
+	};
+
 	const fetchQPlusForCase = async (caseId, { forceLive = false } = {}) => {
 		if (!caseId) return { entry: null, needsGaugeVisit: false };
 		const matches = new Map();
@@ -1173,16 +1183,9 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		try {
 			collectStoreQPlus(await extGetStore("STORAGE_GET", "GET_STORAGE", "g_case_extension_data"), caseId, matches, knownIds);
 		} catch { }
-		for (const a of $$(SEL.QPLUS_LINK)) {
-			if (a.closest('[contenteditable="true"], [card-type="case-note"], .editor')) continue;
-			const sid = /evaluation\/([0-9a-f-]{36})/i.exec(a.getAttribute("href") || "")?.[1];
-			if (!sid || !QPLUS_UUID_RE.test(sid)) continue;
-			knownIds.add(sid);
-			const wrap = a.closest("[data-case-id], .cg-case-item-wrapper, .cg-drawer-container, material-tab-panel");
-			const cid = CASE_ID_RE.exec(wrap?.getAttribute?.("data-case-id") || wrap?.textContent || "")?.[1] || "";
-			if (cid === caseId) upsertQPlus(matches, { sampleId: sid, caseId, timestamp: 0, url: `https://gauge.corp.google.com/evaluation/${sid}` });
-		}
+		collectDomQPlus(caseId, matches, knownIds);
 		const fromCache = (list) => list.filter((e) => e.caseId === caseId).forEach((e) => upsertQPlus(matches, e));
+		for (const e of state.qplusCache) if (e?.sampleId) knownIds.add(e.sampleId);
 		fromCache(state.qplusCache);
 		let needsGaugeVisit = false;
 		if (!matches.size && (forceLive || Date.now() - state.qplusCrawledAt > 20000)) {
@@ -1318,13 +1321,22 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	const NOTE_CONTROLS_HTML =
 		'<div class="cdtx__uioncall_control"><span class="cdtx__uioncall_control-load" data-text="Split &amp; Transfer" data-btnclk="oncall_templ_lt_template">&nbsp;</span><span class="cdtx__uioncall_control-load" data-text="List" data-btnclk="oncall_templ_act_load">&nbsp;</span><span class="cdtx__uioncall_control-save" data-text="Save" data-btnclk="oncall_templ_act_save" data-btntooltip="Save template Reuse">&nbsp;</span><span class="cdtx__uioncall_control-remove" data-text="Remove" data-btnclk="oncall_templ_act_remove">&nbsp;</span></div>';
 
+	const safeHttpUrl = (u) =>
+		typeof u === "string" && /^https?:\/\//i.test(u.trim()) ? u.trim() : "";
+
 	const buildNoteTemplateHTML = (
 		templateKey,
-		{ verifiedTags = "", domTasks = scrapeDomTasks(), seIds = scrapeSpeakeasyIds(), screenshots = [], qplusEntry = null } = {},
+		{
+			verifiedTags = "",
+			domTasks = scrapeDomTasks(),
+			seIds = scrapeSpeakeasyIds(),
+			screenshots = [],
+			qplusEntry = null,
+			is5Days = isAppt5DaysBefore(),
+			cfg = resolveTemplate(templateKey, domTasks, is5Days),
+			taskVal = domTasks || cfg?.taskTypes || "NA",
+		} = {},
 	) => {
-		const is5Days = isAppt5DaysBefore();
-		const cfg = resolveTemplate(templateKey, domTasks, is5Days);
-		const taskVal = domTasks || cfg?.taskTypes || "NA";
 		const comments = cfg?.comments || [];
 		const consent =
 			cfg?.subStatus &&
@@ -1333,12 +1345,17 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				: "NA";
 		const commentsHTML = comments.length ? ulHTML(comments.map((c) => highlightPlaceholders(c))) : "NA";
 
-		const qplusHTML = qplusEntry
-			? `<a href="${esc(qplusEntry.url)}" target="_blank" style="color:#1155cc;">${esc(qplusEntry.url)}</a>`
+		const qplusUrl = safeHttpUrl(qplusEntry?.url);
+		const qplusHTML = qplusUrl
+			? `<a href="${esc(qplusUrl)}" target="_blank" rel="noopener noreferrer" style="color:#1155cc;">${esc(qplusUrl)}</a>`
 			: "";
-		const shotsHTML = screenshots.length
-			? ulHTML(screenshots.map((s) => `${s.note ? `${esc(s.note)}: ` : ""}<a href="${esc(s.url)}" target="_blank" style="color:#1155cc;">${esc(s.url)}</a>`))
-			: "";
+		const shotItems = screenshots
+			.map((s) => {
+				const u = safeHttpUrl(s.url);
+				return u ? `${s.note ? `${esc(s.note)}: ` : ""}<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="color:#1155cc;">${esc(u)}</a>` : "";
+			})
+			.filter(Boolean);
+		const shotsHTML = shotItems.length ? ulHTML(shotItems) : "";
 		const screenshotRows = SCREENSHOT_ROWS.map((r) => {
 			if (qplusHTML && r[0] === "Q+ entry:") return [r[0], r[1], qplusHTML];
 			if (shotsHTML && /^Additional Screenshots/.test(r[0])) return [r[0], r[1], shotsHTML];
@@ -1504,16 +1521,16 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		return Boolean(await waitFor(isMenuOpen, 1000).catch(() => null));
 	};
 
-	const clickFabAction = async (actionSel, maxRetries = 2) => {
+	const clickFabAction = async (actionSel, maxRetries = 2, shouldContinue = () => true) => {
 		const findBtn = () => $$(actionSel).find(isFabVisible) || null;
 		for (let attempt = 1; attempt <= maxRetries; attempt++) {
-			if (tornDown) return null;
+			if (tornDown || !shouldContinue()) return null;
 			let actionBtn = findBtn();
 			if (!actionBtn) {
 				const fab = $$(SEL.WRITE_CARD_FAB).find(isFabVisible);
 				if (!fab) return null;
 				await openFabMenu(fab, findBtn);
-				if (tornDown) return null;
+				if (tornDown || !shouldContinue()) return null;
 				actionBtn = findBtn();
 			}
 			if (actionBtn) {
@@ -1523,7 +1540,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					() => $$(SEL.WRITE_CARDS).find((c) => !beforeCards.has(c)),
 					3000,
 				).catch(() => null);
-				if (tornDown) return null;
+				if (tornDown || !shouldContinue()) return null;
 				if (newCard) return newCard;
 			}
 			if (!(await sleep(400))) return null;
@@ -1531,20 +1548,28 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		return null;
 	};
 
-	const insertNote = async (templateHTML, replaceExisting, forceNew = false) => {
-		if (tornDown) return false;
+	const insertNote = async (
+		templateHTML,
+		replaceExisting,
+		forceNew = false,
+		shouldContinue = () => true,
+	) => {
+		const active = () => !tornDown && shouldContinue();
+		if (!active()) return false;
 		let caseNote = forceNew ? null : getVisibleCaseNote();
 		if (!caseNote) {
-			const newCard = await clickFabAction(SEL.CREATE_NOTE);
-			if (tornDown) return false;
+			const newCard = await clickFabAction(SEL.CREATE_NOTE, 2, shouldContinue);
+			if (!active()) return false;
 			caseNote =
 				(await waitFor(
 					() => (newCard ? $(SEL.CASE_NOTE, newCard) : getVisibleCaseNote()),
 					2500,
 				).catch(() => null)) || getVisibleCaseNote();
 		}
-		if (tornDown || !caseNote) return false;
-		const html = toSafeHTML(templateHTML);
+		if (!active() || !caseNote) return false;
+		const rawHTML = typeof templateHTML === "function" ? templateHTML() : templateHTML;
+		if (!active() || !rawHTML) return false;
+		const html = toSafeHTML(rawHTML);
 		const existing = replaceExisting && $(SEL.NOTE_ROOT, caseNote);
 		if (existing) existing.outerHTML = html;
 		else caseNote.insertAdjacentHTML("beforeend", html);
@@ -1555,13 +1580,18 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	const syncEcRows = (tbl, taskText) => {
 		const tbody = tbl?.tBodies?.[0] || tbl;
 		if (!tbody) return;
-		for (const tr of $$("tr", tbody))
-			if (tr.dataset.ecRow || /\(only for ecw\)/i.test(cellText(tr, 0)))
-				tr.remove();
+		const existingEc = $$("tr", tbody).filter(
+			(tr) => tr.dataset.ecRow || /\(only for ecw\)/i.test(cellText(tr, 0)),
+		);
+		if (!isEcTask(taskText)) {
+			existingEc.forEach((tr) => tr.remove());
+			return;
+		}
+		if (existingEc.length) return;
 		const implHead = $$("tr", tbody).find((r) =>
 			/implementation screenshots/i.test(r.textContent),
 		);
-		if (!isEcTask(taskText) || !implHead) return;
+		if (!implHead) return;
 		const html = toSafeHTML(ecRowsHTML());
 		const last = tbody.lastElementChild;
 		if (
@@ -1573,9 +1603,14 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		else tbody.insertAdjacentHTML("beforeend", html);
 	};
 
+	const isReadOnlyLogNode = (n) =>
+		Boolean(n?.closest?.("read-deck, .message-body-panel, .message-body"));
+
 	const deleteRow = (delBtn) => {
+		if (!delBtn || isReadOnlyLogNode(delBtn)) return;
 		const tr = delBtn.closest("tr");
 		const note = tr?.closest(SEL.CASE_NOTE);
+		if (!note && !tr?.closest('[contenteditable="true"]')) return;
 		if (tr) {
 			if (delBtn.dataset.delSec || isSecHead(tr))
 				while (
@@ -1596,12 +1631,13 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	};
 
 	const clearNaAtNode = (raw) => {
-		const note = raw?.closest(
+		if (!raw || isReadOnlyLogNode(raw)) return false;
+		const note = raw.closest(
 			`${SEL.CASE_NOTE}, ${SEL.NOTE_ROOT}, .cdtx__uioncall`,
 		);
-		if (!note) return false;
-		const editable =
-			note.closest(`${SEL.CASE_NOTE}, [contenteditable="true"]`) || note;
+		if (!note || isReadOnlyLogNode(note)) return false;
+		const editable = note.closest(`${SEL.CASE_NOTE}, [contenteditable="true"]`);
+		if (!editable?.isContentEditable) return false;
 		const td = raw.closest("td");
 		const isValTd = !td || td !== td.parentElement?.cells?.[0];
 
@@ -1681,8 +1717,11 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	const stripDelBtnsOnSubmit = (e) => {
 		const submitBtn = toElement(e.target)?.closest(SEL.SUBMIT);
 		if (!submitBtn) return;
+		const card = submitBtn.closest("card, write-card, .write-card");
+		const notes = card ? $$(SEL.CASE_NOTE, card) : [];
+		if (!notes.length) return;
 		let removed = false;
-		for (const note of visibleOrAll(SEL.CASE_NOTE)) {
+		for (const note of notes) {
 			const btns = $$(`${SEL.DEL_BTN}, ${SEL.DESC}`, note);
 			btns.forEach((b) => b.remove());
 			const hls = $$(HIGHLIGHT_SEL, note);
@@ -1714,8 +1753,9 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	// === 7. UI ===
 	const MODAL_TITLE = "font-size:18px;font-weight:700;color:#1D1D1F;margin-bottom:4px;padding:0 32px;";
 	const MODAL_SUB = "font-size:14px;color:#6E6E73;margin-bottom:18px;";
+	const CANCEL = Symbol("cancel");
 
-	const openModal = (resolve, width = "320px") => {
+	const openModal = (resolve, width = "320px", cancelVal = null) => {
 		state.closeModal?.();
 		$("#qm-modal-overlay")?.remove();
 		const prevFocus = document.activeElement;
@@ -1734,7 +1774,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		box.setAttribute("aria-modal", "true");
 		box.setAttribute("aria-labelledby", "qm-modal-title");
 		let closed = false;
-		const closeRef = () => close(null);
+		const closeRef = () => close(cancelVal);
 		const onKeyDown = (e) => {
 			if (e.key !== "Escape") return;
 			e.preventDefault();
@@ -1781,7 +1821,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		new Promise((resolve) => {
 			const rootOpts = STEP_OPTIONS[daysOffset];
 			if (!rootOpts) return resolve(null);
-			const { modal, close } = openModal(resolve);
+			const { modal, close } = openModal(resolve, "320px", CANCEL);
 			const render = (title, items, backFn) => {
 				modal.textContent = "";
 				el("div", { id: "qm-modal-title", className: "qm-modal-title", text: title, parent: modal, style: MODAL_TITLE });
@@ -1891,7 +1931,10 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					loading: "lazy",
 					parent: card,
 					style: "width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:6px;display:block;background:#F1F3F5;",
-					onerror: (e) => s.fallback && e.target.src !== s.fallback && (e.target.src = s.fallback),
+					onerror: (e) => {
+						e.target.onerror = null;
+						if (s.fallback && e.target.src !== s.fallback) e.target.src = s.fallback;
+					},
 				});
 				const titleIn = el("input", {
 					className: "qm-shot-input",
@@ -1946,7 +1989,10 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	const findTaskPickTarget = (node) => {
 		const n = toElement(node);
-		if (!n || n.closest("#qm-task-pop")) return null;
+		if (!n || n.closest("#qm-task-pop") || isReadOnlyLogNode(n)) return null;
+		const note = n.closest(SEL.CASE_NOTE);
+		if (!note || isReadOnlyLogNode(note) || !(n.isContentEditable || note.isContentEditable))
+			return null;
 		const direct = n.closest(SEL.TASK_PICK);
 		if (direct) return direct;
 		const td = n.closest("td");
@@ -2036,14 +2082,19 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		};
 		const apply = () => {
 			const text = current.has("NA") ? "NA" : [...current].join(", ");
-			if (!target.isConnected)
+			if (!target.isConnected) {
+				const activeNote = getVisibleCaseNote();
 				target =
-					findTaskPickTarget(
-						$$("tr").find(isTaskTypesRow)?.cells?.[1],
-					) || target;
+					(activeNote &&
+						findTaskPickTarget(
+							$$("tr", activeNote).find(isTaskTypesRow)?.cells?.[1],
+						)) ||
+					target;
+			}
 			target.textContent = text;
 			syncEcRows(target.closest("table"), text);
-			const tagsEl = $("[data-tags-auto]", target.closest("table") || document);
+			const scope = target.closest("table") || getVisibleCaseNote();
+			const tagsEl = scope ? $("[data-tags-auto]", scope) : null;
 			if (tagsEl) tagsEl.textContent = tagsForTasks(text);
 
 			fire(target.closest(SEL.CASE_NOTE), "input");
@@ -2128,13 +2179,17 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 	};
 
 	const getSignatureName = () => {
-		let sigName = localStorage.getItem(SIG_KEY);
-		if (!sigName)
-			localStorage.setItem(
-				SIG_KEY,
-				(sigName = prompt("Enter your name:") || "Agent"),
-			);
-		return sigName;
+		let sigName = "";
+		try {
+			sigName = localStorage.getItem(SIG_KEY)?.trim() || "";
+		} catch { }
+		if (sigName) return sigName;
+		const entered = prompt("Enter your name:")?.trim();
+		if (!entered) return "Agent";
+		try {
+			localStorage.setItem(SIG_KEY, entered);
+		} catch { }
+		return entered;
 	};
 
 	const buildSignatureHTML = () =>
@@ -2174,7 +2229,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				"{XX days}",
 			),
 			tag: emailField(
-				tagName && tagName !== "NA" ? tagName : "Ads Conversion Tracking",
+				tagName && tagName !== "NA" ? tagName : "",
 				"Ads Conversion Tracking",
 			),
 		};
@@ -2200,8 +2255,6 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 		return `<div id="email-body-content-top" style="width:100%"><div id="email-body-content-top-content" dir="auto">${headerHTML}${contentHTML}${signatureHTML}<p dir="auto"></p>${footerHTML}${afterFooterHTML}</div></div>`;
 	};
 
-	const isReadOnlyLogNode = (n) =>
-		Boolean(n?.closest?.("read-deck, .message-body-panel, .message-body"));
 	const getVisibleEmailBody = (root = document) =>
 		$$(SEL.EMAIL_BODY, root).find(
 			(n) =>
@@ -2269,7 +2322,9 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	// === 8. Follow-up workflow ===
 	const setFollowUpDate = async (daysOffset) => {
-		if (!(await clickWait(visibleOr(SEL.FOLLOW_UP), 150))) return;
+		const flupTrigger = visibleOr(SEL.FOLLOW_UP);
+		if (!flupTrigger) throw new Error("Follow-up control not found");
+		if (!(await clickWait(flupTrigger, 150))) return;
 		if (daysOffset > 0) {
 			const start = new Date();
 			const targetDate = addBusinessDays(start, daysOffset);
@@ -2281,12 +2336,13 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			if (!dayEl) {
 				const picker =
 					todayEl.closest(".datepicker, .datepicker-picker, .datepicker-main") ||
-					todayEl.closest(".datepicker-grid")?.parentElement?.parentElement ||
-					document;
-				const nextBtn = $(
-					'.next-btn, .next-button, [aria-label*="next" i], button.next',
-					picker,
-				);
+					todayEl.closest(".datepicker-grid")?.parentElement?.parentElement;
+				const nextBtn = picker
+					? $(
+						'.next-btn, .next-button, [aria-label*="next" i], button.next',
+						picker,
+					)
+					: null;
 				if (nextBtn) {
 					if (!(await clickWait(nextBtn, 150))) return;
 					const localMs = String(startOfDay(targetDate));
@@ -2312,7 +2368,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 						null;
 				}
 			}
-			if (dayEl && !(await clickWait(dayEl, 200))) return;
+			if (!dayEl) throw new Error("Follow-up date not found");
+			if (!(await clickWait(dayEl, 200))) return;
 		} else {
 			if (!(await clickWait(
 				await waitFor(() => visibleOr('[data-thischoice="Finish"]')),
@@ -2327,7 +2384,12 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	const openFullCaseLog = async () => {
 		if (!(await clickWait(visibleOr('[aria-label="Case log"]'), 200))) return;
-		if (!(await clickWait(visibleOr('[aria-haspopup="dialog"]'), 200))) return;
+		const filterSel =
+			'material-tab-panel [aria-haspopup="dialog"], [aria-label*="filter" i][aria-haspopup="dialog"]';
+		const filterBtn =
+			(await waitFor(() => visibleOr(filterSel), 800).catch(() => null)) ||
+			visibleOr('[aria-haspopup="dialog"]');
+		if (!(await clickWait(filterBtn, 200))) return;
 		const checkAll = visibleOr('[debug-id="check-all-box"]');
 		for (
 			let i = 0;
@@ -2351,6 +2413,13 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 	const executeFollowUp = async (flupBtn) => {
 		if (tornDown || flupBtn.dataset.busy) return;
+		const rawDays = ($("#qm-flup-in")?.value ?? "").trim();
+		if (!/^\d+$/.test(rawDays)) {
+			G.loader?.warn?.("Enter follow-up days (0-9)", 2000);
+			$("#qm-flup-in")?.focus();
+			return;
+		}
+		const daysOffset = parseInt(rawDays, 10);
 		flupBtn.dataset.busy = "1";
 		clearTimeout(state.removeTimer);
 		state.removeTimer = null;
@@ -2377,13 +2446,13 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 
 			await clickWait(visibleOr('[aria-label="Overview"]'), 300);
 			if (tornDown) return;
-			const overviewTasks = scrapeDomTasks();
+			const overviewLabels = visibleOrAll(".form-label");
+			const overviewTasks = scrapeDomTasks(overviewLabels);
 			const caseId = scrapeCaseId();
 			const qplusPromise = fetchQPlusForCase(caseId).catch(() => ({ entry: null, needsGaugeVisit: false }));
-			const advertiserName = scrapeAdvertiserName();
-			const companyName = scrapeCompanyName();
-			const websiteUrl = scrapeWebsiteUrl();
-			const daysOffset = parseInt($("#qm-flup-in")?.value, 10) || 0;
+			const advertiserName = scrapeAdvertiserName(overviewLabels);
+			const companyName = scrapeCompanyName(overviewLabels);
+			const websiteUrl = scrapeWebsiteUrl(overviewLabels);
 
 			const apptEl = visibleOr(SEL.APPT);
 			if (
@@ -2402,7 +2471,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			const templateKey = STEP_OPTIONS[daysOffset]
 				? await whilePrompting(() => promptCaseType(daysOffset))
 				: null;
-			if (tornDown) return;
+			if (tornDown || templateKey === CANCEL) return;
 			loadTask.update("Updating follow-up date");
 			await setFollowUpDate(templateKey === "WAITING_INPUT" ? 3 : daysOffset);
 			if (tornDown) return;
@@ -2437,6 +2506,11 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			]).finally(() => qplusTimeout.cancel?.());
 			if (tornDown) return;
 			let qplusEntry = qplusRes?.entry || null;
+			if (!qplusEntry && caseId) {
+				const domMatches = new Map();
+				collectDomQPlus(caseId, domMatches);
+				qplusEntry = [...domMatches.values()][0] || null;
+			}
 			if (!qplusEntry && qplusRes?.needsGaugeVisit) {
 				qplusEntry = await whilePrompting(() =>
 					promptGaugeVisit(() =>
@@ -2446,13 +2520,16 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			}
 			if (tornDown) return;
 			const finalDomTasks = overviewTasks || scrapeDomTasks();
-			const resolvedCfg = resolveTemplate(templateKey, finalDomTasks, isAppt5DaysBefore());
+			const is5Days = isAppt5DaysBefore();
+			const resolvedCfg = resolveTemplate(templateKey, finalDomTasks, is5Days);
 			const finalTaskVal = finalDomTasks || resolvedCfg?.taskTypes || "NA";
 			const emailTagName = tagsForTasks(finalTaskVal);
-			if (EMAIL_TEMPLATES[templateKey]) {
+			const expectEmail = Boolean(EMAIL_TEMPLATES[templateKey]);
+			let emailCreated = !expectEmail;
+			if (expectEmail) {
 				loadTask.update("Creating follow-up email");
 				try {
-					const emailCreated = await createSubStatusEmail(templateKey, {
+					emailCreated = await createSubStatusEmail(templateKey, {
 						caseId: caseId || scrapeCaseId(),
 						advertiserName,
 						companyName,
@@ -2461,7 +2538,9 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 						tagName: emailTagName,
 					});
 					if (emailCreated) await sleep(600);
-				} catch { }
+				} catch (err) {
+					console.error("CaseConnect: createSubStatusEmail failed", err);
+				}
 			}
 			if (tornDown) return;
 			loadTask.update("Inserting case note");
@@ -2471,11 +2550,16 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 				seIds,
 				screenshots,
 				qplusEntry,
+				is5Days,
+				cfg: resolvedCfg,
+				taskVal: finalTaskVal,
 			});
-			await insertNote(html, true, true);
+			const noteInserted = await insertNote(html, true, true);
 			if (tornDown) return;
 			settled = true;
-			loadTask.done("Follow-up ready", 900);
+			if (!noteInserted) loadTask.warn("Case note not inserted", 2500);
+			else if (!emailCreated) loadTask.warn("Note ready, email failed", 2500);
+			else loadTask.done("Follow-up ready", 900);
 		} catch (err) {
 			if (!tornDown) {
 				console.error("Follow up script failed", err);
@@ -2562,7 +2646,7 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 					e.preventDefault();
 					showFlupDd(false);
 					executeFollowUp(flupBtn);
-				} else if (/^[0-9]$/.test(e.key)) {
+				} else if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9]$/.test(e.key)) {
 					e.preventDefault();
 					e.target.value = e.key;
 					showFlupDd(false);
@@ -2607,8 +2691,13 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			if (!visibleNote && !$$(SEL.WRITE_CARD_FAB).some(isFabVisible)) return;
 			autoBusy = true;
 			try {
-				if (!(await insertNote(buildNoteTemplateHTML(null), false))) return;
-				if (tornDown || !state.clickerInterval || flupBtn.dataset.busy) return;
+				const ok = await insertNote(
+					() => buildNoteTemplateHTML(null, { seIds: "NA", domTasks: "" }),
+					false,
+					false,
+					() => !flupBtn.dataset.busy && Boolean(state.clickerInterval),
+				);
+				if (!ok || tornDown || !state.clickerInterval || flupBtn.dataset.busy) return;
 				clearTimeout(state.removeTimer);
 				state.removeTimer = setTimeout(() => {
 					state.removeTimer = null;
@@ -2660,8 +2749,8 @@ ${SEL.CASE_NOTE}, ${SEL.CASE_NOTE} *:not(.qm-del-row) { font-family: ${NOTE_FONT
 			setAuto(isOwner);
 		};
 		syncOwnerUI();
-		if (!$(SEL.PROFILE_PHOTO))
-			waitFor(SEL.PROFILE_PHOTO)
+		if (!getLdap())
+			waitFor(getLdap)
 				.then(() => !tornDown && panel.isConnected && syncOwnerUI())
 				.catch(() => { });
 
