@@ -42,6 +42,8 @@
                 })[c],
         );
     const mountPoint = () => document.head || document.documentElement;
+    const getProfileLdap = () =>
+        $("[alt='profile photo']")?.src?.match(/photos\/([^/?]+)/)?.[1] || "";
 
     // One Trusted Types policy for BOTH innerHTML (Dash) and script src (Loader);
     // created lazily so modules that don't use HTML/script sinks never trigger trusted-types CSP checks.
@@ -61,22 +63,7 @@
                 } catch {}
             }
         }
-        const def = window.trustedTypes?.defaultPolicy;
-        const prev = G.tt;
-        return (G.tt = policy || {
-            createHTML: (s) =>
-                prev?.createHTML
-                    ? prev.createHTML(s)
-                    : def?.createHTML
-                      ? def.createHTML(s)
-                      : s,
-            createScriptURL: (s) =>
-                prev?.createScriptURL
-                    ? prev.createScriptURL(s)
-                    : def?.createScriptURL
-                      ? def.createScriptURL(s)
-                      : s,
-        });
+        return (G.tt = policy || pass);
     };
     const toSafeHTML = (html) => getTT().createHTML(html);
     const toSafeURL = (url) => getTT().createScriptURL(url);
@@ -127,8 +114,6 @@
         const spinAnims = [];
         const iconAnims = [];
         const rootAnims = [];
-        let rafId = 0;
-        let fallbackTimer = null;
 
         const runAnim = (list, node, frames, opts) => {
             if (typeof node?.animate !== "function") return null;
@@ -155,6 +140,15 @@
             parent?.appendChild(n);
             return n;
         };
+        const centerGroup = (parent, hidden = false) => {
+            const g = svgEl("g", {}, parent);
+            g.style.transformOrigin = "14px 14px";
+            g.style.transformBox = "view-box";
+            if (hidden) g.style.opacity = "0";
+            return g;
+        };
+        const addSvg = (parent, specs) =>
+            specs.map(([tag, attrs]) => svgEl(tag, attrs, parent));
 
         const root = document.createElement("div");
         root.id = "omnitool-loader-status";
@@ -175,12 +169,7 @@
 
         const svg = svgEl(
             "svg",
-            {
-                width: 24,
-                height: 24,
-                viewBox: "0 0 28 28",
-                "aria-hidden": "true",
-            },
+            { width: 24, height: 24, viewBox: "0 0 28 28", "aria-hidden": "true" },
             badge,
         );
         svg.style.cssText =
@@ -188,122 +177,25 @@
 
         const spinGroup = svgEl("g", {}, svg);
         spinGroup.style.transition = "opacity 160ms ease";
+        svgEl("circle", { cx: 14, cy: 14, r: 10, fill: "none", stroke: "rgba(24,24,27,0.09)", "stroke-width": 1.8 }, spinGroup);
+        const outerWrap = centerGroup(spinGroup);
+        const outerArc = svgEl("circle", { cx: 14, cy: 14, r: 10, fill: "none", stroke: "#18181B", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-dasharray": "22 41", "stroke-dashoffset": 0 }, outerWrap);
+        const innerWrap = centerGroup(spinGroup);
+        svgEl("circle", { cx: 14, cy: 14, r: 5.4, fill: "none", stroke: "#71717A", "stroke-width": 1.65, "stroke-linecap": "round", "stroke-dasharray": "7.5 9.46" }, innerWrap);
+        svgEl("circle", { cx: 14, cy: 14, r: 1.35, fill: "#18181B" }, spinGroup);
 
-        svgEl(
-            "circle",
-            {
-                cx: 14,
-                cy: 14,
-                r: 10,
-                fill: "none",
-                stroke: "rgba(24,24,27,0.09)",
-                "stroke-width": 1.8,
-            },
-            spinGroup,
-        );
+        const doneGroup = centerGroup(svg, true);
+        addSvg(doneGroup, [
+            ["circle", { cx: 14, cy: 14, r: 9.5, fill: "rgba(22,163,74,0.1)", stroke: "#16A34A", "stroke-width": 1.8 }],
+            ["path", { d: "M9.8 14.3 L12.7 17.2 L18.4 11.2", fill: "none", stroke: "#15803D", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }],
+        ]);
 
-        const outerWrap = svgEl("g", {}, spinGroup);
-        const outerArc = svgEl(
-            "circle",
-            {
-                cx: 14,
-                cy: 14,
-                r: 10,
-                fill: "none",
-                stroke: "#18181B",
-                "stroke-width": 2.2,
-                "stroke-linecap": "round",
-                "stroke-dasharray": "22 41",
-                "stroke-dashoffset": 0,
-            },
-            outerWrap,
-        );
-
-        const innerWrap = svgEl("g", {}, spinGroup);
-        svgEl(
-            "circle",
-            {
-                cx: 14,
-                cy: 14,
-                r: 5.4,
-                fill: "none",
-                stroke: "#71717A",
-                "stroke-width": 1.65,
-                "stroke-linecap": "round",
-                "stroke-dasharray": "7.5 9.46",
-            },
-            innerWrap,
-        );
-
-        svgEl(
-            "circle",
-            { cx: 14, cy: 14, r: 1.35, fill: "#18181B" },
-            spinGroup,
-        );
-
-        const doneGroup = svgEl("g", {}, svg);
-        doneGroup.style.transformOrigin = "14px 14px";
-        doneGroup.style.transformBox = "view-box";
-        doneGroup.style.opacity = "0";
-        svgEl(
-            "circle",
-            {
-                cx: 14,
-                cy: 14,
-                r: 9.5,
-                fill: "rgba(22,163,74,0.1)",
-                stroke: "#16A34A",
-                "stroke-width": 1.8,
-            },
-            doneGroup,
-        );
-        svgEl(
-            "path",
-            {
-                d: "M9.8 14.3 L12.7 17.2 L18.4 11.2",
-                fill: "none",
-                stroke: "#15803D",
-                "stroke-width": 2,
-                "stroke-linecap": "round",
-                "stroke-linejoin": "round",
-            },
-            doneGroup,
-        );
-
-        const warnGroup = svgEl("g", {}, svg);
-        warnGroup.style.transformOrigin = "14px 14px";
-        warnGroup.style.transformBox = "view-box";
-        warnGroup.style.opacity = "0";
-        svgEl(
-            "circle",
-            {
-                cx: 14,
-                cy: 14,
-                r: 9.5,
-                fill: "rgba(217,119,6,0.1)",
-                stroke: "#D97706",
-                "stroke-width": 1.8,
-            },
-            warnGroup,
-        );
-        svgEl(
-            "line",
-            {
-                x1: 14,
-                y1: 9.2,
-                x2: 14,
-                y2: 14.8,
-                stroke: "#B45309",
-                "stroke-width": 2,
-                "stroke-linecap": "round",
-            },
-            warnGroup,
-        );
-        svgEl(
-            "circle",
-            { cx: 14, cy: 18.2, r: 1.15, fill: "#B45309" },
-            warnGroup,
-        );
+        const warnGroup = centerGroup(svg, true);
+        addSvg(warnGroup, [
+            ["circle", { cx: 14, cy: 14, r: 9.5, fill: "rgba(217,119,6,0.1)", stroke: "#D97706", "stroke-width": 1.8 }],
+            ["line", { x1: 14, y1: 9.2, x2: 14, y2: 14.8, stroke: "#B45309", "stroke-width": 2, "stroke-linecap": "round" }],
+            ["circle", { cx: 14, cy: 18.2, r: 1.15, fill: "#B45309" }],
+        ]);
 
         (document.body || document.documentElement).appendChild(root);
 
@@ -321,80 +213,19 @@
 
         let mode = null;
         let removing = false;
-        let destroyed = false;
         let exitTimer = null;
 
-        const stopSpin = () => {
-            clearTimeout(fallbackTimer);
-            fallbackTimer = null;
-            if (rafId) {
-                cancelAnimationFrame(rafId);
-                rafId = 0;
-            }
-            stopList(spinAnims);
-            outerWrap.style.transformOrigin = "14px 14px";
-            outerWrap.style.transformBox = "view-box";
-            innerWrap.style.transformOrigin = "14px 14px";
-            innerWrap.style.transformBox = "view-box";
-            outerWrap.removeAttribute("transform");
-            innerWrap.removeAttribute("transform");
-            outerArc.setAttribute("stroke-dasharray", "22 41");
-            outerArc.setAttribute("stroke-dashoffset", "0");
-        };
-
-        const startRafSpin = () => {
-            clearTimeout(fallbackTimer);
-            fallbackTimer = null;
-            stopList(spinAnims);
-            if (rafId || destroyed || mode !== "loading") return;
-            // Clear CSS origin before SVG rotate(deg 14 14) so (14, 14) is not applied twice.
-            outerWrap.style.transformOrigin = "";
-            outerWrap.style.transformBox = "";
-            innerWrap.style.transformOrigin = "";
-            innerWrap.style.transformBox = "";
-            const t0 = performance.now();
-            const easeInOut = (p) =>
-                p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-            const tick = (now) => {
-                if (destroyed || mode !== "loading" || !root.isConnected) {
-                    rafId = 0;
-                    return;
-                }
-                const elapsed = Math.max(0, now - t0);
-                const outerDeg = -90 + ((elapsed % 1800) / 1800) * 360;
-                const innerDeg = 360 - easeInOut((elapsed % 1500) / 1500) * 360;
-                outerWrap.setAttribute(
-                    "transform",
-                    `rotate(${outerDeg.toFixed(2)} 14 14)`,
-                );
-                innerWrap.setAttribute(
-                    "transform",
-                    `rotate(${innerDeg.toFixed(2)} 14 14)`,
-                );
-                const sp = (elapsed % 1350) / 1350;
-                const k = easeInOut(sp < 0.5 ? sp * 2 : (sp - 0.5) * 2);
-                const dash = sp < 0.5 ? 6 + 34 * k : 40 - 34 * k;
-                const offset = sp < 0.5 ? -14 * k : -14 - 48.83 * k;
-                outerArc.setAttribute(
-                    "stroke-dasharray",
-                    `${dash.toFixed(2)} ${(63 - dash).toFixed(2)}`,
-                );
-                outerArc.setAttribute("stroke-dashoffset", offset.toFixed(2));
-                rafId = requestAnimationFrame(tick);
-            };
-            rafId = requestAnimationFrame(tick);
-        };
+        const stopSpin = () => stopList(spinAnims);
 
         // Active spinner always circles (even under prefers-reduced-motion) so loading never looks stuck.
         const startSpinAnims = () => {
             if (
-                (spinAnims.length === 3 &&
-                    spinAnims.every((a) => a.playState === "running")) ||
-                rafId
+                spinAnims.length === 3 &&
+                spinAnims.every((a) => a.playState === "running")
             )
                 return;
             stopSpin();
-            const outerRot = runAnim(
+            runAnim(
                 spinAnims,
                 outerWrap,
                 [
@@ -405,25 +236,17 @@
                 ],
                 { duration: 1800, iterations: Infinity, easing: "linear" },
             );
-            const outerStroke = runAnim(
+            runAnim(
                 spinAnims,
                 outerArc,
                 [
                     { strokeDasharray: "6 57", strokeDashoffset: "0px" },
-                    {
-                        strokeDasharray: "40 23",
-                        strokeDashoffset: "-14px",
-                        offset: 0.5,
-                    },
+                    { strokeDasharray: "40 23", strokeDashoffset: "-14px", offset: 0.5 },
                     { strokeDasharray: "6 57", strokeDashoffset: "-62.83px" },
                 ],
-                {
-                    duration: 1350,
-                    iterations: Infinity,
-                    easing: "cubic-bezier(0.42, 0, 0.2, 1)",
-                },
+                { duration: 1350, iterations: Infinity, easing: "cubic-bezier(0.42, 0, 0.2, 1)" },
             );
-            const innerRot = runAnim(
+            runAnim(
                 spinAnims,
                 innerWrap,
                 [
@@ -432,46 +255,8 @@
                     { transform: "rotate(120deg)" },
                     { transform: "rotate(0deg)" },
                 ],
-                {
-                    duration: 1500,
-                    iterations: Infinity,
-                    easing: "cubic-bezier(0.45, 0.05, 0.55, 0.95)",
-                },
+                { duration: 1500, iterations: Infinity, easing: "cubic-bezier(0.45, 0.05, 0.55, 0.95)" },
             );
-            if (!outerRot || !outerStroke || !innerRot) {
-                startRafSpin();
-                return;
-            }
-            let initialTransform = "none";
-            try {
-                initialTransform = getComputedStyle(outerWrap).transform;
-            } catch {}
-            fallbackTimer = setTimeout(() => {
-                fallbackTimer = null;
-                if (
-                    removing ||
-                    destroyed ||
-                    mode !== "loading" ||
-                    !root.isConnected ||
-                    rafId
-                )
-                    return;
-                const alive =
-                    spinAnims.length === 3 &&
-                    spinAnims.every(
-                        (a) =>
-                            a.playState === "running" &&
-                            Number(a.currentTime) > 0,
-                    );
-                let moved = false;
-                try {
-                    const cur = getComputedStyle(outerWrap).transform;
-                    moved = Boolean(
-                        cur && cur !== "none" && cur !== initialTransform,
-                    );
-                } catch {}
-                if (!alive || !moved) startRafSpin();
-            }, 120);
         };
 
         const MODES = {
@@ -536,7 +321,6 @@
 
         const destroyNow = () => {
             removing = true;
-            destroyed = true;
             clearTimeout(exitTimer);
             exitTimer = null;
             stopSpin();
@@ -766,15 +550,16 @@
     const CDN = "https://cdn-icons-png.flaticon.com/512/";
     const fmtTime = (s) =>
         String(s || "")
-            .replace(/(\d+)\s*([hms])/gi, "$1 $2")
+            .replace(/(\d+)\s*([dhms])/gi, "$1 $2")
             .replace(/\s+/g, " ")
             .trim();
     const parseSecs = (s) =>
-        [...String(s || "").matchAll(/(\d+)\s*([hms])/gi)].reduce(
+        [...String(s || "").matchAll(/(\d+)\s*([dhms])/gi)].reduce(
             (a, m) =>
                 a +
                 parseInt(m[1], 10) *
-                    ({ h: 3600, m: 60, s: 1 }[m[2].toLowerCase()] || 0),
+                    ({ d: 86400, h: 3600, m: 60, s: 1 }[m[2].toLowerCase()] ||
+                        0),
             0,
         );
     const fmtLimit = (secs) =>
@@ -786,7 +571,7 @@
             .map((n) => String(n).padStart(2, "0"))
             .join(":");
     const stateOf = (cell) =>
-        (cell?.textContent?.match(/[a-zA-Z\s]+/)?.[0] || "")
+        (cell?.textContent?.match(/[a-zA-Z][a-zA-Z\s]*/)?.[0] || "")
             .trim()
             .toLowerCase()
             .replace(/\s+/g, "-");
@@ -873,10 +658,6 @@
 #cm-root .cm-row.is-full { display: grid; grid-template-columns: minmax(0, 1fr) 68px 68px 20px; gap: 6px; padding: 6px 10px; }
 #cm-root .cm-row:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(24, 24, 27, 0.08); }
 #cm-root .cm-row:active { transform: translateY(0); }
-#cm-root .cm-row.is-me { box-shadow: 0 0 0 1.5px rgba(0, 85, 170, 0.55), 0 2px 8px rgba(0, 85, 170, 0.14); }
-#cm-root .cm-row.is-me:hover { box-shadow: 0 0 0 1.5px rgba(0, 85, 170, 0.78), 0 4px 12px rgba(0, 85, 170, 0.2); }
-#cm-root .cm-row.is-over { box-shadow: 0 0 0 1.5px rgba(185, 28, 28, 0.65); }
-#cm-root .cm-row.is-me.is-over { box-shadow: 0 0 0 1.5px rgba(185, 28, 28, 0.78), 0 2px 8px rgba(0, 85, 170, 0.16); }
 #cm-root .cm-row::before { content: ""; position: absolute; inset: 0; border-radius: 12px; padding: 1.75px; background: conic-gradient(var(--st-color) var(--progress), var(--st-track) var(--progress)); -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0); -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none; z-index: 2; }
 #cm-root .row-left { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
 #cm-root .row-av-wrap { position: relative; width: 24px; height: 24px; border-radius: 7px; background: #E4E4E7; color: #3F3F46; display: inline-flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; overflow: hidden; border: 1px solid rgba(24, 24, 27, 0.08); flex-shrink: 0; }
@@ -924,27 +705,34 @@
     const initDash = async () => {
         const LAYOUT_KEY = "omnitool_dash_layout";
         const MAX_RERUNS = 3;
-        const loadTask = loader.start("Loading Dash");
         let cancelled = false;
         const { wait, cancel: cancelWait } = makeWait();
         let isLocating = false;
         let refreshTimer = null;
         let announceTimer = null;
+        let activeTask = null;
 
-        const me =
-            $("[alt='profile photo']")?.src?.match(/photos\/([^/?]+)/)?.[1] ??
-            "Unknown";
-        const meKey = me !== "Unknown" ? me.toLowerCase() : "";
+        let meKey = "";
+        let isVongoc = false;
+        let full = true;
         const isMeAgent = (a) => Boolean(meKey) && a.ldap.toLowerCase() === meKey;
-        const isVongoc = meKey === "vongoc";
-        let full = !isVongoc;
-        if (isVongoc) {
-            try {
-                const saved = localStorage.getItem(LAYOUT_KEY);
-                if (saved === "full") full = true;
-                else if (saved === "compact") full = false;
-            } catch {}
-        }
+        const syncProfile = () => {
+            if (meKey) return false;
+            const ldap = getProfileLdap();
+            if (!ldap) return false;
+            meKey = ldap.toLowerCase();
+            if (meKey === "vongoc") {
+                isVongoc = true;
+                full = false;
+                try {
+                    const saved = localStorage.getItem(LAYOUT_KEY);
+                    if (saved === "full") full = true;
+                    else if (saved === "compact") full = false;
+                } catch {}
+            }
+            return true;
+        };
+        syncProfile();
 
         let minimized = false;
         let stale = false;
@@ -953,6 +741,10 @@
         let timer = null;
         let heartbeat = null;
         let videoToggleClicked = false;
+        let styleEl = null;
+        let root = null;
+        let onViewportChange = null;
+        let onKeyDown = null;
         const copyTimers = new Map();
         const poolSummary = {
             lm: { act: 0, tot: 0, low: false },
@@ -962,9 +754,32 @@
         const narrowMQ = window.matchMedia?.("(max-width: 440px)") || null;
         const isFullView = () => !isVongoc || (full && !narrowMQ?.matches);
 
+        const stopDash = () => {
+            cancelled = true;
+            cancelWait();
+            clearTimeout(refreshTimer);
+            clearTimeout(announceTimer);
+            for (const id of copyTimers.values()) clearTimeout(id);
+            copyTimers.clear();
+            clearInterval(heartbeat);
+            heartbeat = null;
+            observer?.disconnect();
+            observer = null;
+            clearTimeout(timer);
+            timer = null;
+            if (onKeyDown) window.removeEventListener("keydown", onKeyDown);
+            if (onViewportChange)
+                narrowMQ?.removeEventListener?.("change", onViewportChange);
+            activeTask?.stop();
+            activeTask = null;
+            root?.remove();
+            styleEl?.remove();
+        };
+        cleanups.push(stopDash);
+
         const clickVideoToggle = () => {
             if (videoToggleClicked) return true;
-            const btn = $('[aria-selected="false"]');
+            const btn = $('[aria-selected="false"]:not(#cm-root *)');
             if (!btn) return false;
             btn.click();
             videoToggleClicked = true;
@@ -972,20 +787,14 @@
         };
 
         $("#cm-styles")?.remove();
-        const styleEl = document.createElement("style");
+        styleEl = document.createElement("style");
         styleEl.id = "cm-styles";
         styleEl.textContent = DASH_CSS;
         mountPoint().appendChild(styleEl);
 
         $("#cm-root")?.remove();
-        const root = document.createElement("div");
+        root = document.createElement("div");
         root.id = "cm-root";
-        const layoutSegHtml = isVongoc
-            ? `<div class="cm-seg" id="cm-layout-seg" role="group" aria-label="Layout density" hidden>
-                            <button type="button" class="cm-seg-btn" data-layout="compact" aria-pressed="false" title="Compact view (v)">Compact</button>
-                            <button type="button" class="cm-seg-btn" data-layout="full" aria-pressed="false" title="Detailed view (v)">Detailed</button>
-                        </div>`
-            : "";
         root.innerHTML = toSafeHTML(`
             <aside class="cm-wrap" id="cm-wrap-shell" role="complementary" aria-label="Team Status Dashboard">
                 <header class="cm-topbar">
@@ -995,7 +804,10 @@
                         <span class="cm-updated" id="cm-updated-at" title="Last refreshed">--:--</span>
                     </div>
                     <div class="cm-actions">
-                        ${layoutSegHtml}
+                        <div class="cm-seg" id="cm-layout-seg" role="group" aria-label="Layout density" hidden>
+                            <button type="button" class="cm-seg-btn" data-layout="compact" aria-pressed="false" title="Compact view (v)">Compact</button>
+                            <button type="button" class="cm-seg-btn" data-layout="full" aria-pressed="false" title="Detailed view (v)">Detailed</button>
+                        </div>
                         <button type="button" class="cm-icon-btn" id="cm-minimize" aria-label="Minimize dashboard" title="Minimize (Esc)">${dashSvg("minimize", 14)}</button>
                         <button type="button" class="cm-icon-btn cm-close" id="cm-close" aria-label="Close dashboard" title="Close Dash">${dashSvg("close", 14)}</button>
                     </div>
@@ -1032,7 +844,7 @@
 
         const q = (s) => $(s, root);
         const img = (id, alt) =>
-            `<img src="${CDN}${id}.png" width="16" height="16" alt="${esc(alt)}" title="${esc(alt)}" loading="lazy" />`;
+            `<img src="${CDN}${id}.png" width="16" height="16" alt="${esc(alt)}" title="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer" />`;
         const isOnCall = (k) => k === "phone" || k === "video";
         const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
         const groupLabelOf = (a) =>
@@ -1074,7 +886,7 @@
                 box.hidden = true;
                 skel.hidden = true;
                 teams.hidden = false;
-                if (seg) seg.hidden = false;
+                if (seg) seg.hidden = !isVongoc;
                 return;
             }
             q("#cm-state-msg").textContent = msg;
@@ -1235,28 +1047,39 @@
                         const pct = `${Math.min((a.secs / a.st.max) * 100, 100).toFixed(1)}%`;
                         if (rowEl.style.getPropertyValue("--progress") !== pct)
                             rowEl.style.setProperty("--progress", pct);
-                        rowEl.setAttribute(
-                            "aria-label",
-                            rowAriaLabel(a, isMeAgent(a)),
-                        );
-                        rowEl.title = rowTitle(a);
+                        let timeChanged = false;
                         if (useFull) {
                             const times = $$(".row-time", rowEl);
                             const v0 = a.lastChange || "-";
                             const v1 = a.inState || "-";
-                            if (times[0] && times[0].textContent !== v0)
+                            if (times[0] && times[0].textContent !== v0) {
                                 times[0].textContent = v0;
-                            if (times[1] && times[1].textContent !== v1)
+                                timeChanged = true;
+                            }
+                            if (times[1] && times[1].textContent !== v1) {
                                 times[1].textContent = v1;
+                                timeChanged = true;
+                            }
                         } else {
                             const timeEl = $(".row-time-main", rowEl);
                             const subEl = $(".row-subtime", rowEl);
                             const v0 = a.lastChange || "-";
                             const v1 = `(${a.inState || "-"})`;
-                            if (timeEl && timeEl.textContent !== v0)
+                            if (timeEl && timeEl.textContent !== v0) {
                                 timeEl.textContent = v0;
-                            if (subEl && subEl.textContent !== v1)
+                                timeChanged = true;
+                            }
+                            if (subEl && subEl.textContent !== v1) {
                                 subEl.textContent = v1;
+                                timeChanged = true;
+                            }
+                        }
+                        if (timeChanged) {
+                            rowEl.setAttribute(
+                                "aria-label",
+                                rowAriaLabel(a, isMeAgent(a)),
+                            );
+                            rowEl.title = rowTitle(a);
                         }
                     }
                     return;
@@ -1309,9 +1132,9 @@
         const attachObserver = (node) => {
             observer?.disconnect();
             observer = new MutationObserver(() => {
-                if (isLocating) return;
-                clearTimeout(timer);
+                if (isLocating || timer) return;
                 timer = setTimeout(() => {
+                    timer = null;
                     if (!isLocating) update();
                 }, 150);
             });
@@ -1333,6 +1156,7 @@
 
         const update = (silentEmpty = false) => {
             if (!root.isConnected || !syncTarget()) return -1;
+            if (syncProfile()) syncLayoutBtn();
             try {
                 const agents = $$("tbody tr", target)
                     .map((row) => {
@@ -1361,7 +1185,9 @@
                             .replace(/[^a-z0-9-]/g, "");
                         const rawLast = txt(c[9]);
                         const secs = parseSecs(rawLast);
-                        const st = STATUS[statusKey] || STATUS.default;
+                        const st = Object.hasOwn(STATUS, statusKey)
+                            ? STATUS[statusKey]
+                            : STATUS.default;
                         return {
                             img: $("img", row)?.src || "",
                             ldap: txt(c[1]),
@@ -1422,7 +1248,7 @@
                 stale = true;
                 syncChrome();
                 if (!silentEmpty) setBanner("Could not refresh agent table.");
-                return -1;
+                return -2;
             }
         };
 
@@ -1430,6 +1256,13 @@
         const locateTable = async () => {
             if (isLocating) return false;
             isLocating = true;
+            activeTask?.stop();
+            const task = (activeTask = loader.start("Loading Dash"));
+            const finishTask = (warnMsg) => {
+                if (activeTask === task) activeTask = null;
+                if (warnMsg && !cancelled) task.warn(warnMsg, 2500);
+                else task.stop();
+            };
             const refreshBtn = q("#cm-refresh-btn");
             const bannerRetry = q("#cm-banner-retry");
             if (refreshBtn) refreshBtn.disabled = true;
@@ -1442,7 +1275,7 @@
                         ? ` (retry ${attempt}/${MAX_RERUNS})`
                         : "";
                     setState(`Loading CaseMon2 agent data${suffix}...`, "", true);
-                    loadTask.update(
+                    task.update(
                         attempt
                             ? `Retrying Dash (${attempt}/${MAX_RERUNS})`
                             : "Loading Dash",
@@ -1460,13 +1293,33 @@
 
                     if (target) {
                         attachObserver(target);
-                        for (let i = 0; i < 14; i++) {
+                        let renderErr = false;
+                        for (let i = 0; i < 15; i++) {
                             if (cancelled) return false;
-                            clickVideoToggle();
-                            if (update(true) > 0) return true;
-                            await wait(150);
+                            if (i < 14) clickVideoToggle();
+                            const n = update(true);
+                            if (n > 0) {
+                                finishTask();
+                                return true;
+                            }
+                            if (n === -2) {
+                                renderErr = true;
+                                break;
+                            }
+                            if (i < 14) await wait(150);
                         }
-                        if (!cancelled && update(true) > 0) return true;
+                        if (renderErr) {
+                            if (!cancelled) {
+                                setBanner("Could not refresh agent table.");
+                                setState(
+                                    "Could not refresh agent table.",
+                                    "Retry",
+                                    false,
+                                );
+                                finishTask("Could not refresh agent table");
+                            }
+                            return false;
+                        }
                     }
 
                     if (attempt < MAX_RERUNS) await wait(800);
@@ -1484,14 +1337,26 @@
                         "Retry",
                         false,
                     );
-                    loadTask.warn("Agent table not found", 2500);
+                    finishTask("Agent table not found");
                     return false;
                 }
-                update(false);
-                loadTask.warn("No LM/BAU agent data found", 2500);
+                const n = update(false);
+                if (n > 0) {
+                    finishTask();
+                    return true;
+                }
+                finishTask(
+                    n === -2
+                        ? "Could not refresh agent table"
+                        : "No LM/BAU agent data found",
+                );
                 return false;
             } finally {
                 isLocating = false;
+                if (activeTask === task) {
+                    activeTask = null;
+                    task.stop();
+                }
                 if (refreshBtn?.isConnected) refreshBtn.disabled = false;
                 if (bannerRetry?.isConnected) bannerRetry.disabled = false;
             }
@@ -1563,21 +1428,20 @@
             }
         };
 
-        const onViewportChange = () => {
+        onViewportChange = () => {
             if (!root.isConnected) return;
             syncLayoutBtn();
             if (target?.isConnected) update();
         };
         narrowMQ?.addEventListener?.("change", onViewportChange);
 
-        const onKeyDown = (e) => {
+        onKeyDown = (e) => {
             if (!root.isConnected || e.ctrlKey || e.metaKey || e.altKey) return;
             const ae = document.activeElement;
             const insideDash = Boolean(ae && root.contains(ae));
             const isInput = Boolean(
-                ae?.matches?.(
-                    'input, textarea, select, [contenteditable="true"]',
-                ),
+                ae?.isContentEditable ||
+                    ae?.matches?.("input, textarea, select"),
             );
             if (e.key === "Escape") {
                 if (minimized) return;
@@ -1615,27 +1479,6 @@
         };
         window.addEventListener("keydown", onKeyDown);
 
-        const stopDash = () => {
-            cancelled = true;
-            cancelWait();
-            clearTimeout(refreshTimer);
-            clearTimeout(announceTimer);
-            for (const id of copyTimers.values()) clearTimeout(id);
-            copyTimers.clear();
-            clearInterval(heartbeat);
-            heartbeat = null;
-            observer?.disconnect();
-            observer = null;
-            clearTimeout(timer);
-            timer = null;
-            window.removeEventListener("keydown", onKeyDown);
-            narrowMQ?.removeEventListener?.("change", onViewportChange);
-            loadTask.stop();
-            root.remove();
-            styleEl.remove();
-        };
-        cleanups.push(stopDash);
-
         heartbeat = setInterval(() => {
             if (cancelled || isLocating) return;
             if (!root.isConnected) {
@@ -1659,7 +1502,11 @@
         root.addEventListener(
             "error",
             (e) => {
-                if (e.target?.matches?.(".row-avatar")) {
+                if (
+                    e.target?.matches?.(
+                        ".row-avatar, .row-ico img, .row-right img",
+                    )
+                ) {
                     e.target.style.display = "none";
                 }
             },
@@ -1708,8 +1555,7 @@
 
         window.__TDCX_FEATURE__ = "Dash";
         syncLayoutBtn();
-        const found = await locateTable();
-        if (found && !cancelled) loadTask.stop();
+        await locateTable();
     };
 
     /* ============================================================
@@ -1726,7 +1572,7 @@
         const targetUnit =
             location.protocol === "chrome-extension:"
                 ? { name: "QPlusAutomator", file: "QPlusAutomator.js" }
-                : host.includes("cases.connect")
+                : host.includes("cases.connect") && host.endsWith(".google.com")
                   ? { name: "CaseConnect", file: "CaseConnect.js" }
                   : isAdwordsHost
                     ? { name: "AdWords", file: "Adwords.js", noPopup: true }
@@ -1745,10 +1591,7 @@
                 }
                 if (p?.trim()) return p.replace(/['"]+/g, "").trim();
             } catch {}
-            return (
-                $("[alt='profile photo']")?.src?.match(/photos\/([^/?]+)/)?.[1] ||
-                "Unknown"
-            );
+            return getProfileLdap() || "Unknown";
         };
 
         let settled = false;
@@ -1804,10 +1647,11 @@
             loadTask.warn(popup ? "Fallback opened" : "Loader failed");
         };
 
-        const loadScript = (url, timeoutMs, onFail) => {
+        const loadScript = (url, timeoutMs, onFail, requireHandOff = false) => {
             if (settled) return;
             detachAttempt();
             $("#omnitool-tdcx-loader")?.remove();
+            delete window.__TDCX_FEATURE__;
             G.loadingAt = Date.now();
             const s = document.createElement("script");
             loaderScript = s;
@@ -1820,6 +1664,7 @@
             s.onerror = fail;
             s.onload = () => {
                 if (settled || loaderScript !== s) return;
+                if (requireHandOff) return fail();
                 clearLoader();
                 console.log(
                     `TDCX: loaded ${window.__TDCX_FEATURE__ || targetUnit.name}`,
@@ -1835,17 +1680,22 @@
         };
 
         cleanups.push(clearLoader);
-        loadScript(`${GH_UNIT_BASE}${targetUnit.file}`, 8000, () => {
-            console.warn(
-                `TDCX: ${targetUnit.name} jsDelivr failed, retrying via Apps Script.`,
-            );
-            loadTask.update("Retrying via Apps Script");
-            loadScript(
-                `${APPS_SCRIPT_URL}?page=loader&${hostQ}&t=${Date.now()}`,
-                10000,
-                launchFallback,
-            );
-        });
+        loadScript(
+            `${GH_UNIT_BASE}${targetUnit.file}`,
+            8000,
+            () => {
+                console.warn(
+                    `TDCX: ${targetUnit.name} jsDelivr failed, retrying via Apps Script.`,
+                );
+                loadTask.update("Retrying via Apps Script");
+                loadScript(
+                    `${APPS_SCRIPT_URL}?page=loader&${hostQ}&t=${Date.now()}`,
+                    10000,
+                    launchFallback,
+                );
+            },
+            true,
+        );
     };
 
     /* ============================================================
@@ -1885,14 +1735,18 @@
      * BOOT: route by hostname
      * ============================================================ */
     const safeRun = (name, fn) => {
-        try {
-            Promise.resolve(fn()).catch((e) => {
-                console.error(`Omnitool: ${name} failed`, e);
-                loader.warn(`${name} failed`, 2500);
-            });
-        } catch (e) {
+        const onErr = (e) => {
             console.error(`Omnitool: ${name} failed`, e);
+            try {
+                G.teardown?.();
+            } catch {}
+            loader.clear();
             loader.warn(`${name} failed`, 2500);
+        };
+        try {
+            Promise.resolve(fn()).catch(onErr);
+        } catch (e) {
+            onErr(e);
         }
     };
 
@@ -1900,11 +1754,8 @@
         if (document.readyState !== "loading") return safeRun(name, fn);
         const readyTask = loader.start(`Waiting for page (${name})`);
         const onReady = () => {
-            try {
-                safeRun(name, fn);
-            } finally {
-                readyTask.stop();
-            }
+            readyTask.stop();
+            safeRun(name, fn);
         };
         document.addEventListener("DOMContentLoaded", onReady, { once: true });
         cleanups.push(() => {

@@ -9,42 +9,9 @@
 	}
 
 	let tornDown = false;
+	let currentTask = null;
 	const cleanups = [];
-	const activeLoaders = new Set();
 	const activeTimers = new Set();
-
-	const NOOP_LOADER = {
-		update() {},
-		reposition() {},
-		done() {},
-		warn() {},
-		stop() {},
-	};
-
-	const startLoader = (label) => {
-		if (tornDown || !G.loader?.start) return NOOP_LOADER;
-		const raw = G.loader.start(label);
-		const wrap = {
-			update: (m) => !tornDown && raw.update?.(m),
-			reposition: () => !tornDown && raw.reposition?.(),
-			done: (m, d) => {
-				activeLoaders.delete(wrap);
-				if (tornDown) raw.stop?.();
-				else raw.done?.(m, d);
-			},
-			warn: (m, d) => {
-				activeLoaders.delete(wrap);
-				if (tornDown) raw.stop?.();
-				else raw.warn?.(m, d);
-			},
-			stop: () => {
-				activeLoaders.delete(wrap);
-				raw.stop?.();
-			},
-		};
-		activeLoaders.add(wrap);
-		return wrap;
-	};
 
 	const onTeardown = (fn) => cleanups.push(fn);
 
@@ -57,12 +24,8 @@
 		if (tornDown) return;
 		tornDown = true;
 		clearAllTimers();
-		for (const t of [...activeLoaders]) {
-			try {
-				t.stop();
-			} catch {}
-		}
-		activeLoaders.clear();
+		currentTask?.stop?.();
+		currentTask = null;
 		while (cleanups.length) {
 			try {
 				cleanups.pop()();
@@ -139,6 +102,18 @@
 	].join("\n");
 
 	const initAdwords = async () => {
+		const getRowActionId = (
+			row,
+			cell = $(".conversion-name-cell .internal", row),
+		) => {
+			const ctId = $("a.ess-cell-link", row)?.href?.match(
+				/[?&]ctId=(\d+)/,
+			)?.[1];
+			if (ctId) return ctId;
+			const raw = (cell?.textContent || "").trim();
+			return raw.match(/^\d+$/)?.[0] || raw.match(/\b\d{5,}\b/)?.[0] || "";
+		};
+
 		const getSelectedIds = () => [
 			...new Set(
 				$$(".particle-table-row:not(.aw-hide)")
@@ -151,20 +126,7 @@
 							$(".mat-checkbox-container.checked", cb)
 						);
 					})
-					.map(
-						(r) =>
-							(
-								$(".conversion-name-cell .internal", r)?.dataset
-									.originalId ||
-								$("a.ess-cell-link", r)?.href?.match(
-									/ctId=(\d+)/,
-								)?.[1] ||
-								$(".conversion-name-cell .internal", r)
-									?.innerText ||
-								$(".conversion-name-cell .internal", r)
-									?.textContent
-							)?.match(/\d+/)?.[0],
-					)
+					.map((r) => getRowActionId(r))
 					.filter(Boolean),
 			),
 		];
@@ -217,7 +179,10 @@
 				try {
 					await navigator.clipboard.writeText(text);
 				} catch (err) {
-					return console.error("Copy failed", err);
+					console.error("Copy failed", err);
+					announce("Copy failed");
+					if (!tornDown) G.loader?.warn?.("Copy failed", 1500);
+					return;
 				}
 				if (tornDown) return;
 				node.dataset.origText ||= node.textContent;
@@ -239,29 +204,19 @@
 			});
 		};
 
-		const modifiedSourceCells = [];
-		const hiddenNodes = [];
-		const loadTask = startLoader("Loading conversion data");
+		const loadTask = (currentTask = G.loader?.start?.(
+			"Loading conversion data",
+		));
 		const { wait, cancel: cancelWait } = makeWait();
 
 		const stopAdwords = () => {
 			cancelWait();
-			loadTask.stop();
+			loadTask?.stop?.();
+			if (currentTask === loadTask) currentTask = null;
 			for (const b of $$(".aw-src-badge, .aw-ec-badge")) b.remove();
-			for (const c of modifiedSourceCells) {
-				c.classList.remove("aw-src-cell");
-				delete c.dataset.origSource;
-			}
-			modifiedSourceCells.length = 0;
 			for (const c of $$(".aw-src-cell")) c.classList.remove("aw-src-cell");
 			for (const c of $$("[data-orig-source]"))
 				delete c.dataset.origSource;
-			for (const n of $$(".conversion-name-cell .internal")) {
-				delete n.dataset.originalText;
-				delete n.dataset.originalId;
-			}
-			for (const n of hiddenNodes) n.classList.remove("aw-hide");
-			hiddenNodes.length = 0;
 			for (const n of $$(".aw-hide")) n.classList.remove("aw-hide");
 			container.remove();
 			styleEl.remove();
@@ -270,8 +225,7 @@
 		window.__TDCX_FEATURE__ = "AdWords";
 
 		const setLoading = (msg) => {
-			if (tornDown) return;
-			loadTask.update(msg);
+			if (!tornDown) loadTask?.update?.(msg);
 		};
 
 		const finishLoading = (state, msg, delay = 900) => {
@@ -280,8 +234,9 @@
 				container.remove();
 				styleEl.remove();
 			}
-			if (state === "warn") loadTask.warn(msg, delay);
-			else loadTask.done(msg, delay);
+			if (currentTask === loadTask) currentTask = null;
+			if (state === "warn") loadTask?.warn?.(msg, delay);
+			else loadTask?.done?.(msg, delay);
 		};
 
 		const isShown = (n) =>
@@ -306,7 +261,8 @@
 				return;
 
 			setLoading("Showing 500 rows...");
-			const prevCount = $$(".particle-table-row").length;
+			const prevCount =
+				document.querySelectorAll(".particle-table-row").length;
 			const prevRange =
 				$("pagination-bar .selected")?.innerText?.trim() || "";
 			btn.click();
@@ -324,10 +280,10 @@
 					: $$(
 							'material-select-dropdown-item, [role="option"], .acx-overlay-container material-list-item',
 						);
-				const matches = all.filter(
-					(n) => n.textContent?.trim() === "500",
+				return (
+					all.filter((n) => n.textContent?.trim() === "500").find(isShown) ||
+					null
 				);
-				return matches.find(isShown) || matches[0] || null;
 			};
 
 			let opt500 = findOpt();
@@ -351,7 +307,8 @@
 				const curBtn = btn.isConnected ? btn : findPaginationBtn();
 				const nowBtnText =
 					curBtn && $(".button-text", curBtn)?.textContent?.trim();
-				const nowCount = $$(".particle-table-row").length;
+				const nowCount =
+					document.querySelectorAll(".particle-table-row").length;
 				const nowRange =
 					$("pagination-bar .selected")?.innerText?.trim() || "";
 				const loadingBar = $(
@@ -375,9 +332,11 @@
 		};
 
 		const navGoals = $('[id="navigation.goals"]');
-		const clickedGoals = Boolean(navGoals && !$(".selected", navGoals));
-		if (clickedGoals) {
-			$("a", navGoals)?.click();
+		const navGoalsLink =
+			navGoals && !$(".selected", navGoals) ? $("a", navGoals) : null;
+		const clickedGoals = Boolean(navGoalsLink);
+		if (navGoalsLink) {
+			navGoalsLink.click();
 			setLoading("Opening Goals & Diagnostics...");
 		} else {
 			setLoading("Loading conversion data...");
@@ -397,20 +356,29 @@
 			return finishLoading("warn", "No conversion data found", 2500);
 		}
 
-		if (!$('[id*="diagnosticsHome"]')) {
+		const hasDiagnosticsView = () =>
+			Boolean(
+				$(
+					'[id*="diagnosticsHome"], conversion-goal-card, category-conversions-container-view, .conversion-name-cell',
+				),
+			);
+		if (!hasDiagnosticsView()) {
 			setLoading(
 				clickedGoals
 					? "Opening Goals & Diagnostics..."
 					: "Waiting for Diagnostics view...",
 			);
-			for (let i = 0; i < 25 && !$('[id*="diagnosticsHome"]'); i++) {
+			for (let i = 0; i < 25 && !hasDiagnosticsView(); i++) {
 				await wait(200);
 				if (tornDown) return;
 			}
 		}
 
-		await ensure500Rows();
-		if (tornDown) return;
+		const inDiagnostics = hasDiagnosticsView();
+		if (inDiagnostics) {
+			await ensure500Rows();
+			if (tornDown) return;
+		}
 
 		const rawData = typeof data === "string" ? data : JSON.stringify(data);
 		const uniqueIds = [
@@ -464,9 +432,9 @@
 				if (!tornDown) G.loader?.warn?.(msg, 2500);
 			},
 		});
-		loadTask.reposition();
+		loadTask?.reposition?.();
 
-		const expandBtns = $$(".expand-more");
+		const expandBtns = inDiagnostics ? $$(".expand-more") : [];
 		expandBtns.forEach((b) => b.click());
 
 		let parsed;
@@ -494,24 +462,34 @@
 				: rawDiag
 					? JSON.stringify(rawDiag)
 					: "";
-		const diagTokens = diagData
-			? new Set([
-					...(diagData.match(/[A-Za-z0-9_-]+/g) || []),
-					...(diagData.match(/\w+/g) || []),
-				])
-			: null;
+		let diagTokens = null;
+		if (diagData) {
+			diagTokens = new Set();
+			for (const [tok] of diagData.matchAll(/[A-Za-z0-9_-]+/g)) {
+				diagTokens.add(tok);
+				if (tok.includes("-")) {
+					for (const part of tok.split("-")) {
+						if (part) diagTokens.add(part);
+					}
+				}
+			}
+		}
 		const inDiag = (id) => Boolean(id && diagTokens?.has(String(id)));
 
 		setLoading("Formatting conversion rows...");
 		if (expandBtns.length) {
 			await wait(300);
 			if (tornDown) return;
-			let prevRows = $$(".conversion-name-cell .internal").length;
+			let prevRows = document.querySelectorAll(
+				".conversion-name-cell .internal",
+			).length;
 			let stable = 0;
 			for (let i = 0; i < 8; i++) {
 				await wait(150);
 				if (tornDown) return;
-				const curRows = $$(".conversion-name-cell .internal").length;
+				const curRows = document.querySelectorAll(
+					".conversion-name-cell .internal",
+				).length;
 				const loadingBar = $(
 					"conversion-container-loader .progress-bar",
 				)?.children.length;
@@ -535,47 +513,41 @@
 							sourceCell.textContent?.trim() || "")
 					: "";
 
-				if (row && !origSource.toLowerCase().includes("web")) {
+				if (row && sourceCell && !origSource.toLowerCase().includes("web")) {
 					row.classList.add("aw-hide");
-					hiddenNodes.push(row);
 					continue;
 				}
-				const rawText = (cell.dataset.originalText ||= (
-					cell.textContent || ""
-				).trim());
-				const num = rawText.match(/\d+/)?.[0];
-				if (num) cell.dataset.originalId = num;
-				const convActionId =
-					num ||
-					$("a.ess-cell-link", row)?.href?.match(/ctId=(\d+)/)?.[1] ||
-					"";
-
+				const rawText = (cell.textContent || "").trim();
+				const convActionId = getRowActionId(row, cell);
 				const mapped =
-					dataMap.get(rawText) ||
-					(convActionId && dataMap.get(convActionId));
+					(convActionId && dataMap.get(convActionId)) ||
+					dataMap.get(rawText);
 				if (!mapped) continue;
 
-				const [type, convId] =
+				const snippet =
 					mapped[11] === 1
-						? [
-								"aw-ads",
-								mapped[64]?.[2]?.[4]
-									?.split("'")?.[7]
-									?.split("/")?.[1],
-							]
+						? mapped[64]?.[2]?.[4]
 						: mapped[11] === 32
-							? ["aw-ga4", mapped[64]?.[1]?.[4]?.split("'")?.[3]]
-							: [];
+							? mapped[64]?.[1]?.[4]
+							: null;
+				const [type, convId] =
+					typeof snippet !== "string"
+						? []
+						: mapped[11] === 1
+							? ["aw-ads", snippet.match(/AW-\d+\/([^'"\s}]+)/)?.[1]]
+							: [
+									"aw-ga4",
+									snippet.match(
+										/gtag\(\s*['"][^'"]+['"]\s*,\s*['"]([^'"]+)['"]/,
+									)?.[1] || snippet.split("'")?.[3],
+								];
 
 				const hostEl =
 					$("conversion-source-cell", sourceCell) ||
 					sourceCell ||
 					cell.parentNode ||
 					cell;
-				if (sourceCell) {
-					sourceCell.classList.add("aw-src-cell");
-					modifiedSourceCells.push(sourceCell);
-				}
+				if (sourceCell) sourceCell.classList.add("aw-src-cell");
 
 				if (
 					type &&
@@ -609,7 +581,6 @@
 			)) {
 				const hideCard = !$(".particle-table-row:not(.aw-hide)", card);
 				card.classList.toggle("aw-hide", hideCard);
-				if (hideCard) hiddenNodes.push(card);
 			}
 			finishLoading("done", "Ready", 900);
 		} catch (e) {
@@ -620,11 +591,8 @@
 
 	const onInitError = (err) => {
 		console.error("AdWords: init failed", err);
-		for (const t of [...activeLoaders]) {
-			try {
-				t.stop();
-			} catch {}
-		}
+		currentTask?.stop?.();
+		currentTask = null;
 		if (!$("#gpt-aw-container .gpt-aw-row")) {
 			$("#gpt-aw-container")?.remove();
 			$("#aw-styles")?.remove();
@@ -633,23 +601,20 @@
 	};
 
 	const safeInit = () => {
-		if (tornDown) return;
-		try {
-			Promise.resolve(initAdwords()).catch(onInitError);
-		} catch (err) {
-			onInitError(err);
-		}
+		if (!tornDown) initAdwords().catch(onInitError);
 	};
 
 	if (document.readyState === "loading") {
-		const readyTask = startLoader("Loading AdWords");
+		const readyTask = (currentTask = G.loader?.start?.("Loading AdWords"));
 		const onReady = () => {
-			readyTask.stop();
+			readyTask?.stop?.();
+			if (currentTask === readyTask) currentTask = null;
 			safeInit();
 		};
 		document.addEventListener("DOMContentLoaded", onReady, { once: true });
 		onTeardown(() => {
-			readyTask.stop();
+			readyTask?.stop?.();
+			if (currentTask === readyTask) currentTask = null;
 			document.removeEventListener("DOMContentLoaded", onReady);
 		});
 	} else {

@@ -11,44 +11,18 @@
 		console.warn("Omnitool: previous cleanup failed", e);
 	}
 	let tornDown = false;
-	const cleanups = [];
-	const activeLoaders = new Set();
-	const NOOP_LOADER = { update() {}, done() {}, warn() {}, stop() {} };
-	const startLoader = (label) => {
-		if (tornDown || !G.loader?.start) return NOOP_LOADER;
-		const raw = G.loader.start(label);
-		const wrap = {
-			update: (m) => !tornDown && raw.update(m),
-			done: (m, d) => {
-				activeLoaders.delete(wrap);
-				if (tornDown) raw.stop();
-				else raw.done(m, d);
-			},
-			warn: (m, d) => {
-				activeLoaders.delete(wrap);
-				if (tornDown) raw.stop();
-				else raw.warn(m, d);
-			},
-			stop: () => {
-				activeLoaders.delete(wrap);
-				raw.stop();
-			},
-		};
-		activeLoaders.add(wrap);
-		return wrap;
+	const cleanups = new Set();
+	const onTeardown = (fn) => {
+		cleanups.add(fn);
+		return () => cleanups.delete(fn);
 	};
-	const onTeardown = (fn) => cleanups.push(fn);
 	G.teardown = () => {
+		if (tornDown) return;
 		tornDown = true;
-		for (const t of [...activeLoaders]) {
+		for (const fn of [...cleanups].reverse()) {
+			cleanups.delete(fn);
 			try {
-				t.stop();
-			} catch {}
-		}
-		activeLoaders.clear();
-		while (cleanups.length) {
-			try {
-				cleanups.pop()();
+				fn();
 			} catch (e) {
 				console.warn("Omnitool: cleanup error", e);
 			}
@@ -58,11 +32,32 @@
 	// ==========================================
 	// 2. SHARED UTILITIES
 	// ==========================================
+	const normText = (el) => (el?.textContent || "").trim().replace(/\s+/g, " ");
+	const isPrefixMatch = (text, target) =>
+		text.startsWith(`${target} `) ||
+		text.startsWith(`${target}:`) ||
+		text.startsWith(`${target}(`);
+
 	const Utils = {
-		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+		sleep: (ms) => {
+			if (tornDown) return Promise.resolve();
+			return new Promise((resolve) => {
+				let timer = null;
+				const done = () => {
+					if (timer === null) return;
+					clearTimeout(timer);
+					timer = null;
+					offTeardown();
+					resolve();
+				};
+				const offTeardown = onTeardown(done);
+				timer = setTimeout(done, ms);
+			});
+		},
 
 		pollForCondition: async (predicate, interval = 500, maxAttempts = 10) => {
 			for (let i = 0; i < maxAttempts; i++) {
+				if (tornDown) return false;
 				if (predicate()) return true;
 				await Utils.sleep(interval);
 			}
@@ -72,50 +67,51 @@
 		$: (selector, parent = document) => parent.querySelector(selector),
 		$$: (selector, parent = document) => Array.from(parent.querySelectorAll(selector)),
 
-		createEl: (tag, { parent, onClick, style, text, className, id, ...props } = {}) => {
+		createEl: (tag, { parent, onClick, style, text, ...props } = {}) => {
 			const el = document.createElement(tag);
-			if (id) el.id = id;
-			if (className) el.className = className;
 			if (text !== undefined) el.textContent = text;
-
-			if (style) {
-				typeof style === "string" ? (el.style.cssText = style) : Object.assign(el.style, style);
-			}
+			if (style) el.style.cssText = style;
 			if (onClick) el.addEventListener("click", onClick);
 
-			Object.entries(props).forEach(([key, value]) => {
-				if (key.startsWith("on") && typeof value === "function") el[key] = value;
-				else if (key.startsWith("data-")) el.setAttribute(key, value);
+			for (const [key, value] of Object.entries(props)) {
+				if (key.startsWith("aria-") || key === "role") el.setAttribute(key, value);
 				else el[key] = value;
-			});
+			}
 
 			if (parent) parent.appendChild(el);
 			return el;
 		},
 
-		waitForElement: (selector, timeout = 5000) =>
-			new Promise((resolve, reject) => {
-				const existing = Utils.$(selector);
-				if (existing) return resolve(existing);
+		waitForElement: (selector, timeout = 5000) => {
+			if (tornDown) return Promise.resolve(null);
+			const existing = Utils.$(selector);
+			if (existing) return Promise.resolve(existing);
 
+			return new Promise((resolve, reject) => {
+				let settled = false;
 				let timer;
+				const finish = (cb) => {
+					if (settled) return;
+					settled = true;
+					observer.disconnect();
+					clearTimeout(timer);
+					offTeardown();
+					cb();
+				};
 				const observer = new MutationObserver(() => {
 					const el = Utils.$(selector);
-					if (el) {
-						observer.disconnect();
-						clearTimeout(timer);
-						resolve(el);
-					}
+					if (el) finish(() => resolve(el));
 				});
-
-				timer = setTimeout(() => {
-					observer.disconnect();
-					reject(new Error(`Timeout waiting for: ${selector}`));
-				}, timeout);
+				timer = setTimeout(
+					() => finish(() => reject(new Error(`Timeout waiting for: ${selector}`))),
+					timeout,
+				);
+				const offTeardown = onTeardown(() => finish(() => resolve(null)));
 				observer.observe(document.documentElement, { childList: true, subtree: true });
-			}),
+			});
+		},
 	};
-	
+
 	// ==========================================
 	// 3. FEATURE: QPLUS AUTOMATOR
 	// ==========================================
@@ -123,7 +119,7 @@
 		SELECTORS: {
 			questionContainer: ".question-container",
 			questionText: ".question-text",
-			label: "label.mdc-label, label, .mat-radio-label, .mat-mdc-radio-button, mat-radio-button, mat-checkbox",
+			label: "label, .mat-radio-label, mat-radio-button, mat-checkbox",
 			textarea: 'textarea[formcontrolname="selectedText"]',
 			autoSuggestion: "span.auto-suggestion-text",
 			radioParent: "mat-radio-button",
@@ -168,16 +164,34 @@
 
 				let selectedStatus = null;
 				let selectedTask = null;
+				const prevFocus = document.activeElement;
+
+				let resolved = false;
+				let closing = false;
+				let closeTimer = null;
+
+				const closeDialog = (result) => {
+					if (closing || resolved) return;
+					closing = true;
+					overlay.style.opacity = "0";
+					modal.style.transform = "translateY(12px) scale(0.96)";
+					closeTimer = setTimeout(() => finish(result), 200);
+				};
 
 				Utils.$("#qplus-automator-overlay")?.remove();
 				const overlay = Utils.createEl("div", {
 					id: "qplus-automator-overlay",
 					style: "position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.55); z-index: 99999; display: flex; align-items: center; justify-content: center; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif; opacity: 0; transition: opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1);",
+					onClick: (e) => e.target === overlay && closeDialog(null),
 					parent: document.body,
 				});
 
 				const modal = Utils.createEl("div", {
-					style: "background: rgba(255, 255, 255, 0.88); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); padding: 20px; border-radius: 20px; width: 90%; max-width: 280px; box-shadow: 0 16px 40px rgba(0,0,0,0.08); border: 1px solid rgba(255, 255, 255, 0.8); transform: translateY(12px) scale(0.96); transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1); display: flex; flex-direction: column; gap: 10px; box-sizing: border-box;",
+					role: "dialog",
+					"aria-modal": "true",
+					"aria-label": "Task Profile",
+					tabIndex: -1,
+					style: "background: rgba(255, 255, 255, 0.88); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); padding: 20px; border-radius: 20px; width: 90%; max-width: 280px; box-shadow: 0 16px 40px rgba(0,0,0,0.08); border: 1px solid rgba(255, 255, 255, 0.8); transform: translateY(12px) scale(0.96); transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1); display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; outline: none;",
 					parent: overlay,
 				});
 
@@ -191,7 +205,6 @@
 					parent: header,
 				});
 				const stepTitle = Utils.createEl("div", {
-					id: "step-title",
 					style: "color: #86868B; font-size: 12px; font-weight: 500; margin-top: 2px;",
 					parent: header,
 				});
@@ -206,19 +219,36 @@
 					parent: modal,
 				});
 
-				let resolved = false;
-				let closing = false;
-				let closeTimer = null;
+				const onKeyDown = (e) => {
+					if (e.key !== "Escape") return;
+					e.preventDefault();
+					e.stopPropagation();
+					closeDialog(null);
+				};
+				document.addEventListener("keydown", onKeyDown, true);
 
 				const finish = (result) => {
 					if (resolved) return;
 					resolved = true;
 					clearTimeout(closeTimer);
+					document.removeEventListener("keydown", onKeyDown, true);
+					offTeardown();
 					overlay.remove();
+					if (
+						result === null &&
+						prevFocus &&
+						prevFocus !== document.body &&
+						prevFocus.isConnected &&
+						typeof prevFocus.focus === "function"
+					) {
+						try {
+							prevFocus.focus({ preventScroll: true });
+						} catch {}
+					}
 					resolve(result);
 				};
 
-				onTeardown(() => finish(null));
+				const offTeardown = onTeardown(() => finish(null));
 
 				window.requestAnimationFrame?.(() => {
 					if (closing || resolved) return;
@@ -226,16 +256,9 @@
 					modal.style.transform = "translateY(0) scale(1)";
 				});
 
-				const closeDialog = (result) => {
-					if (closing || resolved) return;
-					closing = true;
-					overlay.style.opacity = "0";
-					modal.style.transform = "translateY(12px) scale(0.96)";
-					closeTimer = setTimeout(() => finish(result), 200);
-				};
-
 				const createBtn = (text, parent, bg, hoverBg, textColor, onClick) => {
 					const btn = Utils.createEl("button", {
+						type: "button",
 						text,
 						parent,
 						onClick,
@@ -298,6 +321,7 @@
 					);
 
 				showStatusStep();
+				modal.focus({ preventScroll: true });
 			});
 		},
 
@@ -331,8 +355,6 @@
 			const taskMeta = (mapped.targetTaskId && QPlusAutomator.TASK_METRICS[mapped.targetTaskId]) || {};
 
 			return {
-				ldap: "",
-				date: "",
 				status: mapped.status,
 				subStatus: mapped.subStatus,
 				radioQs: mapped.fillExtra
@@ -361,55 +383,68 @@
 		},
 
 		selectOptions(choices, options = {}) {
+			const targetChoices = (Array.isArray(choices) ? choices : [choices]).filter(Boolean);
+			if (!targetChoices.length) return false;
+
 			let context = document;
 			if (options.title) {
 				const titleLower = options.title.toLowerCase();
-				context = Utils.$$(QPlusAutomator.SELECTORS.questionContainer).find((c) =>
+				const containers = options.containers || Utils.$$(QPlusAutomator.SELECTORS.questionContainer);
+				context = containers.find((c) =>
 					c.querySelector(QPlusAutomator.SELECTORS.questionText)?.textContent.toLowerCase().includes(titleLower),
 				);
 				if (!context) return false;
 			}
 
-			const targetChoices = Array.isArray(choices) ? choices : [choices];
 			const isCheckbox = Boolean(options.isCheckbox);
+			const ownParentSel = isCheckbox ? QPlusAutomator.SELECTORS.checkboxParent : QPlusAutomator.SELECTORS.radioParent;
+			const otherParentSel = isCheckbox ? QPlusAutomator.SELECTORS.radioParent : QPlusAutomator.SELECTORS.checkboxParent;
+			const labelSel = isCheckbox ? "mat-checkbox, label" : "mat-radio-button, .mat-radio-label, label";
 			const seen = new Set();
-			let found = false;
+			const candidates = [];
 
-			Utils.$$(QPlusAutomator.SELECTORS.label, context).forEach((el) => {
-				const text = el.textContent.trim().replace(/\s+/g, " ");
-				const isMatch = targetChoices.some((target) => text === target || text.startsWith(target));
-				if (!isMatch) return;
-
-				const parent =
-					el.closest?.(isCheckbox ? QPlusAutomator.SELECTORS.checkboxParent : QPlusAutomator.SELECTORS.radioParent) || el;
-				if (seen.has(parent)) return;
-				seen.add(parent);
-
+			for (const el of Utils.$$(labelSel, context)) {
+				if (el.closest?.(otherParentSel)) continue;
+				const parent = el.closest?.(ownParentSel) || el;
+				if (seen.has(parent)) continue;
 				const input =
 					parent.querySelector?.(QPlusAutomator.SELECTORS.input) ||
 					(el.getAttribute?.("for") ? document.getElementById(el.getAttribute("for")) : null);
-
-				if (!isCheckbox || !input?.checked) {
-					const clickTarget = input || (parent !== el ? parent : el);
-					clickTarget.click();
-					if (input) {
-						input.dispatchEvent(new Event("input", { bubbles: true }));
-						input.dispatchEvent(new Event("change", { bubbles: true }));
-					}
-					found = true;
+				if (input && ((isCheckbox && input.type === "radio") || (!isCheckbox && input.type === "checkbox"))) {
+					continue;
 				}
-			});
+				seen.add(parent);
+				candidates.push({ el, parent, input, text: normText(parent) });
+			}
 
-			return found;
+			let matched = 0;
+			for (const target of targetChoices) {
+				const hit =
+					candidates.find((c) => c.text === target) ||
+					candidates.find((c) => isPrefixMatch(c.text, target));
+				if (!hit) continue;
+				if (!isCheckbox || !hit.input?.checked) {
+					const clickTarget = hit.input || (hit.parent !== hit.el ? hit.parent : hit.el);
+					clickTarget.click();
+					if (hit.input) {
+						hit.input.dispatchEvent(new Event("input", { bubbles: true }));
+						hit.input.dispatchEvent(new Event("change", { bubbles: true }));
+					}
+				}
+				matched++;
+				if (!isCheckbox) return true;
+			}
+
+			return matched === targetChoices.length;
 		},
 
 		async run() {
-			window.__TDCX_FEATURE__ = "QPlusAutomator";
 			const options = await QPlusAutomator.promptUser();
 			if (!options || tornDown) return console.log("🛑 Form automation cancelled by user.");
 
 			const config = QPlusAutomator.buildConfig(options);
-			const loadTask = startLoader("Populating Q+ form");
+			const loadTask = G.loader?.start?.("Populating Q+ form");
+			const offLoad = onTeardown(() => loadTask?.stop?.());
 			let settled = false;
 			try {
 				Utils.$(QPlusAutomator.SELECTORS.takeCase)?.click();
@@ -417,56 +452,82 @@
 				if (tornDown) return;
 
 				Utils.$(`.footer ${QPlusAutomator.SELECTORS.takeCase}`)?.click();
-				loadTask.update("Waiting for Q+ questions");
+				loadTask?.update?.("Waiting for Q+ questions");
 				await Utils.waitForElement(QPlusAutomator.SELECTORS.questionContainer);
 				if (tornDown) return;
 
-				loadTask.update("Selecting status");
-				QPlusAutomator.selectOptions(config.status);
+				const missed = [];
+				loadTask?.update?.("Selecting status");
+				if (config.status && !QPlusAutomator.selectOptions(config.status)) {
+					missed.push(config.status);
+				}
 				await Utils.sleep(400);
 				if (tornDown) return;
 
 				if (config.subStatus) {
-					loadTask.update("Selecting sub-status");
-					const prefix = config.subStatus.split(" - ")[0];
+					loadTask?.update?.("Selecting sub-status");
+					const targetSub = config.subStatus.trim().replace(/\s+/g, " ");
 					await Utils.pollForCondition(
-						() => Utils.$$(QPlusAutomator.SELECTORS.label).some((l) => l.textContent.includes(prefix)),
+						() =>
+							Utils.$$(QPlusAutomator.SELECTORS.label).some((l) => {
+								const t = normText(l);
+								return t === targetSub || isPrefixMatch(t, targetSub);
+							}),
 						150,
 						15,
 					);
 					if (tornDown) return;
-					QPlusAutomator.selectOptions(config.subStatus);
+					if (!QPlusAutomator.selectOptions(config.subStatus)) {
+						missed.push(config.subStatus);
+					}
 					await Utils.sleep(300);
 					if (tornDown) return;
 				}
 
-				loadTask.update("Filling Q+ answers");
-				const textareas = Utils.$$(QPlusAutomator.SELECTORS.textarea);
-				[config.ldap, config.date].forEach((val, idx) => {
-					const target = textareas[idx];
-					if (target) {
+				loadTask?.update?.("Filling Q+ answers");
+				Utils.$$(QPlusAutomator.SELECTORS.textarea)
+					.slice(0, 2)
+					.forEach((target) => {
 						target.focus();
 						target.click();
-						if (val) target.value = val;
 						QPlusAutomator.dispatchAngularEvents(target);
+					});
+
+				const containers = Utils.$$(QPlusAutomator.SELECTORS.questionContainer);
+				config.radioQs.forEach((q) => {
+					if (!QPlusAutomator.selectOptions(q.choice, { title: q.title, containers })) {
+						missed.push(q.title);
 					}
 				});
-
-				config.radioQs.forEach((q) => QPlusAutomator.selectOptions(q.choice, { title: q.title }));
-				config.checkboxQs.forEach((q) => QPlusAutomator.selectOptions(q.choices, { title: q.title, isCheckbox: true }));
+				config.checkboxQs.forEach((q) => {
+					if (
+						q.choices.length &&
+						!QPlusAutomator.selectOptions(q.choices, { title: q.title, isCheckbox: true, containers })
+					) {
+						missed.push(q.title);
+					}
+				});
 
 				await Utils.sleep(200);
 				if (tornDown) return;
 				Utils.$(QPlusAutomator.SELECTORS.autoSuggestion)?.click();
-				console.log("✅ Form successfully populated.");
 				settled = true;
-				loadTask.done("Form populated", 900);
+				if (missed.length) {
+					console.warn("⚠️ QPlusAutomator missed fields:", missed);
+					loadTask?.warn?.(`Missed ${missed.length} field(s)`, 3000);
+				} else {
+					console.log("✅ Form successfully populated.");
+					loadTask?.done?.("Form populated", 900);
+				}
 			} catch (error) {
 				console.error("❌ Error during form automation:", error);
-				settled = true;
-				loadTask.warn("Form automation failed", 2500);
+				if (!tornDown) {
+					settled = true;
+					loadTask?.warn?.("Form automation failed", 2500);
+				}
 			} finally {
-				if (!settled) loadTask.stop();
+				offLoad();
+				if (!settled) loadTask?.stop?.();
 			}
 		},
 	};
@@ -483,17 +544,14 @@
 	};
 
 	if (document.readyState === "loading") {
-		const readyTask = startLoader("Loading QPlusAutomator");
+		const readyTask = G.loader?.start?.("Loading QPlusAutomator");
 		const onReady = () => {
-			try {
-				start();
-			} finally {
-				readyTask.stop();
-			}
+			readyTask?.stop?.();
+			start();
 		};
 		document.addEventListener("DOMContentLoaded", onReady, { once: true });
 		onTeardown(() => {
-			readyTask.stop();
+			readyTask?.stop?.();
 			document.removeEventListener("DOMContentLoaded", onReady);
 		});
 	} else {
