@@ -585,7 +585,7 @@
     const cardHtml = (key, title) => {
         const pill = (cls, id, tip, lbl) =>
             `<span class="cm-pill ${cls}" id="cnt-${id}-${key}" title="${tip}">${lbl}: 0</span>`;
-        return `<section class="cm-card" id="cm-card-${key}" aria-labelledby="cm-title-${key}" hidden><div class="cm-head"><div class="cm-head-top"><h3 id="cm-title-${key}">${title}</h3><span class="cm-warn-badge" id="cm-health-warn-${key}" role="status" aria-live="polite" title="Fewer than 20% of agents are Active" hidden>${dashSvg("warn", 12)}Low Availability</span></div><div class="cm-stats">${pill("badge-act", "act", "Active", "Actv")}<span class="cm-op" aria-hidden="true">+</span>${pill("badge-phn", "phn", "On Phone or Video", "Phn")}<span class="cm-op" aria-hidden="true">+</span>${pill("badge-brk", "brk", "On Break or Other", "Brk")}<span class="cm-op" aria-hidden="true">=</span>${pill("badge-tot", "tot", "Total", "Tot")}</div></div><div class="cm-list" id="cm-list-${key}"></div></section>`;
+        return `<section class="cm-card" id="cm-card-${key}" aria-labelledby="cm-title-${key}" hidden><div class="cm-head"><div class="cm-head-top"><h3 id="cm-title-${key}">${title}</h3><div class="cm-stats">${pill("badge-act", "act", "Active", "Actv")}<span class="cm-op" aria-hidden="true">+</span>${pill("badge-phn", "phn", "On Phone or Video", "Phn")}<span class="cm-op" aria-hidden="true">+</span>${pill("badge-brk", "brk", "On Break or Other", "Brk")}<span class="cm-op" aria-hidden="true">=</span>${pill("badge-tot", "tot", "Total", "Tot")}</div></div><span class="cm-warn-badge" id="cm-health-warn-${key}" role="status" aria-live="polite" title="Fewer than 20% of agents are Active" hidden>${dashSvg("warn", 12)}<span class="cm-warn-txt">Low Availability</span></span></div><div class="cm-list" id="cm-list-${key}"></div></section>`;
     };
 
     const DASH_CSS = `
@@ -600,9 +600,9 @@
 #cm-root button:focus-visible { outline: 2px solid var(--cm-focus); outline-offset: -2px; }
 #cm-root .cm-row:focus-visible { outline: 2px solid var(--cm-focus); outline-offset: 1px; }
 #cm-root .cm-svg { display: block; flex-shrink: 0; }
-#cm-root .cm-wrap { pointer-events: auto; width: min(408px, calc(100vw - 24px)); max-height: 100%; background: var(--cm-bg); border: 1px solid var(--cm-border); border-radius: 14px; box-shadow: 0 12px 32px rgba(24, 24, 27, 0.14), 0 2px 6px rgba(24, 24, 27, 0.06); display: flex; flex-direction: column; overflow: hidden; transition: width 180ms cubic-bezier(0.16, 1, 0.3, 1); }
-#cm-root .cm-wrap.cm-full { width: min(456px, calc(100vw - 24px)); }
-#cm-root .cm-topbar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 9px 12px; background: var(--cm-bg-subtle); border-bottom: 1px solid var(--cm-divider); flex-shrink: 0; }
+#cm-root .cm-wrap { pointer-events: auto; width: fit-content; min-width: 0; max-width: min(408px, 100%); max-height: 100%; background: var(--cm-bg); border: 1px solid var(--cm-border); border-radius: 14px; box-shadow: 0 12px 32px rgba(24, 24, 27, 0.14), 0 2px 6px rgba(24, 24, 27, 0.06); display: flex; flex-direction: column; overflow: hidden; }
+#cm-root .cm-wrap.cm-full { max-width: min(456px, 100%); }
+#cm-root .cm-topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; background: var(--cm-bg-subtle); border-bottom: 1px solid var(--cm-divider); flex-shrink: 0; }
 #cm-root .cm-brand { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
 #cm-root .cm-live-dot { width: 8px; height: 8px; border-radius: 50%; background: #15803D; flex-shrink: 0; }
 #cm-root .cm-live-dot.is-warn { background: #DC2626; }
@@ -622,7 +622,7 @@
 #cm-root .cm-close:hover { background: #FEE2E2; border-color: #DC2626; color: #991B1B; }
 #cm-root .cm-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: #FEE2E2; border-bottom: 1px solid #FCA5A5; color: #991B1B; font-size: 11.5px; font-weight: 600; flex-shrink: 0; }
 #cm-root .cm-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--cm-bg-subtle); overflow: hidden; }
-#cm-root .cm-state { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px 14px; background: var(--cm-bg); }
+#cm-root .cm-state { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px 14px; background: var(--cm-bg); max-width: 320px; }
 #cm-root .cm-state-msg { margin: 0; font-size: 12px; font-weight: 500; color: var(--cm-muted); line-height: 1.45; }
 #cm-root .cm-skel-list { display: flex; flex-direction: column; gap: 6px; width: 100%; }
 #cm-root .cm-skel { height: 44px; border-radius: 10px; background: #F4F4F5; border: 1px solid var(--cm-divider); }
@@ -630,20 +630,21 @@
 #cm-root .cm-card { display: flex; flex-direction: column; background: var(--cm-bg); border-radius: 12px; padding: 10px; border: 1px solid var(--cm-divider); min-height: 0; flex: 0 1 auto; }
 #cm-root .cm-teams.has-both #cm-card-lm { max-height: 64%; }
 #cm-root .cm-card.cm-warn { border-color: #DC2626; box-shadow: inset 0 0 0 1px rgba(220, 38, 38, 0.25); }
-#cm-root .cm-head { display: flex; flex-direction: column; gap: 7px; margin-bottom: 8px; flex-shrink: 0; }
-#cm-root .cm-head-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-#cm-root .cm-head h3 { margin: 0; font-size: 11px; font-weight: 700; color: var(--cm-muted); text-transform: uppercase; letter-spacing: 0.6px; }
-#cm-root .cm-warn-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 6px; background: #FEE2E2; border: 1px solid #FCA5A5; color: #B91C1C; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; white-space: nowrap; }
-#cm-root .cm-stats { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+#cm-root .cm-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; flex-shrink: 0; min-width: 0; }
+#cm-root .cm-head-top { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+#cm-root .cm-head h3 { margin: 0; font-size: 11px; font-weight: 700; color: var(--cm-muted); text-transform: uppercase; letter-spacing: 0.6px; white-space: nowrap; flex-shrink: 0; }
+#cm-root .cm-warn-badge { align-self: flex-start; max-width: 100%; display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 6px; background: #FEE2E2; border: 1px solid #FCA5A5; color: #B91C1C; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; white-space: nowrap; overflow: hidden; }
+#cm-root .cm-warn-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#cm-root .cm-stats { display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; flex-shrink: 0; }
 #cm-root .cm-op { font-size: 11px; font-weight: 700; color: var(--cm-muted); line-height: 1; }
-#cm-root .cm-pill { font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 9999px; white-space: nowrap; line-height: 1.3; }
+#cm-root .cm-pill { font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; padding: 2px 6px; border-radius: 9999px; white-space: nowrap; line-height: 1.3; }
 #cm-root .badge-act { background: #DCFCE7; color: #166534; border: 1px solid #86EFAC; }
 #cm-root .badge-phn { background: #FEE2E2; color: #B91C1C; border: 1px solid #FCA5A5; }
 #cm-root .badge-brk { background: #FFEDD5; color: #9A3412; border: 1px solid #FDBA74; }
 #cm-root .badge-tot { background: #F4F4F5; color: #3F3F46; border: 1px solid var(--cm-border); }
-#cm-root .cm-cols { display: flex; gap: 8px; align-items: center; padding: 0 2px 4px 2px; flex-shrink: 0; }
-#cm-root .col-spacer { width: 62px; min-width: 62px; flex-shrink: 0; }
-#cm-root .col-grid { flex-grow: 1; display: grid; grid-template-columns: minmax(0, 1fr) 68px 68px 20px; gap: 6px; padding: 0 10px; font-size: 9.5px; font-weight: 700; color: var(--cm-muted); text-transform: uppercase; letter-spacing: 0.4px; }
+#cm-root .cm-cols { display: flex; gap: 8px; align-items: center; padding: 0 0 4px 0; flex-shrink: 0; }
+#cm-root .col-spacer { width: var(--cm-grp-w, 54px); flex-shrink: 0; }
+#cm-root .col-grid { flex-grow: 1; display: grid; grid-template-columns: minmax(0, 1fr) 62px 62px 20px; gap: 6px; padding: 0 10px; font-size: 9.5px; font-weight: 700; color: var(--cm-muted); text-transform: uppercase; letter-spacing: 0.4px; }
 #cm-root .col-grid span { text-align: center; display: flex; align-items: center; justify-content: center; }
 #cm-root .col-grid span:first-child { justify-content: flex-start; }
 #cm-root .cm-list { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; padding: 8px 3px 3px 3px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--cm-divider); min-height: 0; scrollbar-width: thin; scrollbar-color: #A1A1AA transparent; }
@@ -651,19 +652,19 @@
 #cm-root .cm-list::-webkit-scrollbar-track { background: transparent; }
 #cm-root .cm-list::-webkit-scrollbar-thumb { background-color: #A1A1AA; border-radius: 9999px; }
 #cm-root .cm-group { display: flex; gap: 8px; align-items: flex-start; }
-#cm-root .grp-lbl { flex-shrink: 0; width: 62px; text-align: left; font-size: 11px; font-weight: 600; line-height: 1.25; color: var(--cm-muted); letter-spacing: 0.1px; padding: 4px 2px 4px 6px; border-left: 2px solid var(--cm-border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+#cm-root .grp-lbl { flex-shrink: 0; width: var(--cm-grp-w, max-content); max-width: 72px; text-align: left; font-size: 11px; font-weight: 600; line-height: 1.25; color: var(--cm-muted); letter-spacing: 0.1px; padding: 4px 2px 4px 6px; border-left: 2px solid var(--cm-border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 #cm-root .grp-lbl.is-me-grp { color: #0055AA; border-left-color: #0055AA; }
 #cm-root .grp-stack { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-#cm-root .cm-row { appearance: none; -webkit-appearance: none; border: 0; margin: 0; text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; position: relative; z-index: 1; width: 100%; min-width: 0; user-select: none; transition: background-color 140ms ease, box-shadow 140ms ease, transform 140ms ease; }
-#cm-root .cm-row.is-full { display: grid; grid-template-columns: minmax(0, 1fr) 68px 68px 20px; gap: 6px; padding: 6px 10px; }
+#cm-root .cm-row { appearance: none; -webkit-appearance: none; border: 0; margin: 0; text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 10px; border-radius: 12px; position: relative; z-index: 1; width: 100%; min-width: 0; user-select: none; transition: background-color 140ms ease, box-shadow 140ms ease, transform 140ms ease; }
+#cm-root .cm-row.is-full { display: grid; grid-template-columns: minmax(0, 1fr) 62px 62px 20px; gap: 6px; padding: 6px 10px; }
 #cm-root .cm-row:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(24, 24, 27, 0.08); }
 #cm-root .cm-row:active { transform: translateY(0); }
 #cm-root .cm-row::before { content: ""; position: absolute; inset: 0; border-radius: 12px; padding: 1.75px; background: conic-gradient(var(--st-color) var(--progress), var(--st-track) var(--progress)); -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0); -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none; z-index: 2; }
-#cm-root .row-left { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
+#cm-root .row-left { position: relative; z-index: 1; display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 auto; }
 #cm-root .row-av-wrap { position: relative; width: 24px; height: 24px; border-radius: 7px; background: #E4E4E7; color: #3F3F46; display: inline-flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; overflow: hidden; border: 1px solid rgba(24, 24, 27, 0.08); flex-shrink: 0; }
 #cm-root .row-avatar { position: absolute; inset: 0; width: 24px; height: 24px; object-fit: cover; display: block; }
-#cm-root .row-info { display: flex; flex-direction: column; min-width: 0; overflow: hidden; justify-content: center; }
-#cm-root .row-name { font-size: 12px; font-weight: 700; letter-spacing: 0.1px; color: var(--cm-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#cm-root .row-info { display: flex; flex-direction: column; min-width: 0; max-width: 145px; overflow: hidden; justify-content: center; }
+#cm-root .row-name { font-size: 12px; font-weight: 700; letter-spacing: 0.1px; color: var(--cm-ink); max-width: 145px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #cm-root .cm-row.is-me .row-name { color: #0055AA; }
 #cm-root .row-right { position: relative; z-index: 1; display: flex; align-items: center; gap: 6px; text-align: right; flex-shrink: 0; }
 #cm-root .row-meta { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
@@ -685,6 +686,16 @@
 #cm-root .st-coffee-break { background: #FFF4E6; } #cm-root .st-coffee-break:hover { background: #FFEDD5; } #cm-root .st-coffee-break .row-status { color: #9A3412; }
 #cm-root .st-lunch-break { background: #FEFCE8; } #cm-root .st-lunch-break:hover { background: #FEF9C3; } #cm-root .st-lunch-break .row-status { color: #854D0E; }
 #cm-root .st-break { background: #F4F4F5; } #cm-root .st-break:hover { background: #E4E4E7; } #cm-root .st-break .row-status { color: #3F3F46; }
+#cm-root .cm-wrap.cm-drop-1 .cm-stats { display: none; }
+#cm-root .cm-wrap.cm-drop-2 .grp-lbl, #cm-root .cm-wrap.cm-drop-2 .col-spacer { display: none; }
+#cm-root .cm-wrap.cm-drop-3 .row-name { display: none; }
+#cm-root .cm-wrap.cm-drop-3 .row-left { flex: 0 0 auto; }
+#cm-root .cm-wrap.cm-drop-3 .row-right { flex: 1 1 auto; min-width: 0; justify-content: flex-end; }
+#cm-root .cm-wrap.cm-drop-3 .row-meta { min-width: 0; overflow: hidden; }
+#cm-root .cm-wrap.cm-drop-4 .row-subtime { display: none; }
+#cm-root .cm-wrap.cm-tb-noseg #cm-layout-seg { display: none; }
+#cm-root .cm-wrap.cm-tb-noclock .cm-updated { display: none; }
+#cm-root .cm-wrap.cm-tb-notitle .cm-title { display: none; }
 #cm-root .cm-mini { position: fixed; right: 16px; bottom: 16px; z-index: 2147483641; pointer-events: auto; display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; background: var(--cm-bg); border: 1px solid var(--cm-btn-border); border-radius: 9999px; box-shadow: 0 8px 24px rgba(24, 24, 27, 0.14), 0 1px 3px rgba(24, 24, 27, 0.08); color: var(--cm-ink); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #cm-root .cm-mini:hover { background: #F4F4F5; border-color: #3F3F46; }
 #cm-root .cm-mini:active { background: #E4E4E7; }
@@ -694,10 +705,8 @@
 #cm-root .cm-mini-exp { color: var(--cm-muted); }
 @media (max-height: 540px) { #cm-root .cm-body { overflow-y: auto; } #cm-root .cm-teams { overflow: visible; flex: 0 0 auto; } #cm-root .cm-teams.has-both #cm-card-lm { max-height: none; } #cm-root .cm-list { max-height: 220px; } }
 @media (max-width: 768px) and (min-width: 481px) { #cm-root { padding: 48px 12px 12px 12px; } }
-@media (max-width: 480px) { #cm-root { padding: 10px; align-items: stretch; } #cm-root .cm-wrap, #cm-root .cm-wrap.cm-full { width: 100%; } #cm-root .cm-teams { padding: 8px; gap: 8px; } #cm-root .cm-card { padding: 9px; } #cm-root .cm-mini { right: 10px; bottom: 10px; } }
-@media (max-width: 440px) { #cm-root #cm-layout-seg { display: none; } #cm-root .cm-group { flex-direction: column; gap: 4px; } #cm-root .grp-lbl { width: auto; max-width: 100%; margin-top: 0; padding: 1px 0 1px 6px; } #cm-root .grp-stack { width: 100%; } #cm-root .cm-cols { padding: 0 0 4px 0; } #cm-root .col-spacer { display: none; } #cm-root .col-grid, #cm-root .cm-row.is-full { grid-template-columns: minmax(0, 1fr) 58px 58px 20px; } }
-@media (max-width: 390px) { #cm-root .cm-updated { display: none; } }
-@media (max-width: 340px) { #cm-root .cm-stats { gap: 3px; } #cm-root .cm-pill { padding: 2px 5px; font-size: 9.5px; } }
+@media (max-width: 480px) { #cm-root { padding: 10px; } #cm-root .cm-teams { padding: 8px; gap: 8px; } #cm-root .cm-card { padding: 9px; } #cm-root .cm-mini { right: 10px; bottom: 10px; } }
+@media (max-width: 280px) { #cm-root { padding: 6px; } #cm-root .cm-topbar { padding: 7px 8px; gap: 6px; } #cm-root .cm-teams { padding: 6px; gap: 6px; } #cm-root .cm-card { padding: 7px; } #cm-root .cm-row { padding: 6px 8px; gap: 8px; } }
 @media (pointer: coarse) { #cm-root .cm-actions { gap: 6px; } #cm-root .cm-btn, #cm-root .cm-icon-btn, #cm-root .cm-seg { height: 44px; } #cm-root .cm-seg-btn { height: 40px; padding: 0 10px; } #cm-root .cm-icon-btn { width: 44px; } #cm-root .cm-row { min-height: 44px; } #cm-root .cm-mini { height: 44px; padding: 0 14px; } }
 @media (prefers-reduced-motion: reduce) { #cm-root, #cm-root * { animation: none !important; transition: none !important; } }
 `;
@@ -745,14 +754,27 @@
         let root = null;
         let onViewportChange = null;
         let onKeyDown = null;
+        let forceCompact = false;
+        let resizeObs = null;
+        let fitRaf = 0;
+        let fitDepth = 0;
         const copyTimers = new Map();
         const poolSummary = {
             lm: { act: 0, tot: 0, low: false },
             bau: { act: 0, tot: 0, low: false },
         };
+        const metrics = {
+            ready: false,
+            headNeedW: 0,
+            grpW: 54,
+            minNameW: 60,
+            rightFullW: 0,
+            titleW: 84,
+            clockW: 36,
+            segW: 0,
+        };
 
-        const narrowMQ = window.matchMedia?.("(max-width: 440px)") || null;
-        const isFullView = () => !isVongoc || (full && !narrowMQ?.matches);
+        const isFullView = () => !forceCompact && (!isVongoc || full);
 
         const stopDash = () => {
             cancelled = true;
@@ -765,11 +787,15 @@
             heartbeat = null;
             observer?.disconnect();
             observer = null;
+            resizeObs?.disconnect();
+            resizeObs = null;
+            cancelAnimationFrame(fitRaf);
+            fitRaf = 0;
             clearTimeout(timer);
             timer = null;
             if (onKeyDown) window.removeEventListener("keydown", onKeyDown);
             if (onViewportChange)
-                narrowMQ?.removeEventListener?.("change", onViewportChange);
+                window.removeEventListener("resize", onViewportChange);
             activeTask?.stop();
             activeTask = null;
             root?.remove();
@@ -972,6 +998,7 @@
             root.classList.toggle("is-minimized", minimized);
             q("#cm-wrap-shell").hidden = minimized;
             q("#cm-mini-pill").hidden = !minimized;
+            if (!minimized) syncFit(true);
             (minimized ? q("#cm-mini-pill") : q("#cm-minimize"))?.focus?.();
         };
 
@@ -990,7 +1017,7 @@
                 .join(", ");
 
         const rowTitle = (a) =>
-            `${a.displayStatus} (${a.lastChange || "0s"} / ${fmtLimit(a.st.max)} limit). Click to copy LDAP`;
+            `${a.ldap} - ${a.displayStatus} (${a.lastChange || "0s"} / ${fmtLimit(a.st.max)} limit). Click to copy LDAP`;
 
         const renderSection = (agents, suffix) => {
             let act = 0;
@@ -1238,10 +1265,12 @@
                             "Refresh",
                             false,
                         );
+                        syncFit(true);
                     }
                     return 0;
                 }
                 setState("");
+                syncFit(true);
                 return agents.length;
             } catch (e) {
                 console.error("Dash render error:", e);
@@ -1250,6 +1279,290 @@
                 if (!silentEmpty) setBanner("Could not refresh agent table.");
                 return -2;
             }
+        };
+
+        const MIN_NAME_W = 60;
+        const MAX_GRP_W = 72;
+        const DETAIL_FIXED_W = 62 + 62 + 20 + 6 * 3 + 20 + 24 + 7;
+        const FIT_CLASSES = [
+            "cm-drop-1",
+            "cm-drop-2",
+            "cm-drop-3",
+            "cm-drop-4",
+            "cm-tb-noseg",
+            "cm-tb-noclock",
+            "cm-tb-notitle",
+        ];
+        const numPx = (v) => parseFloat(v) || 0;
+
+        const measureMetrics = () => {
+            const wrap = q("#cm-wrap-shell");
+            const teams = q("#cm-teams");
+            if (!wrap || wrap.hidden || !teams) return;
+
+            const saved = FIT_CLASSES.filter((c) => wrap.classList.contains(c));
+            if (saved.length) wrap.classList.remove(...saved);
+
+            const titleEl = q(".cm-title");
+            const clockEl = q("#cm-updated-at");
+            const segEl = q("#cm-layout-seg");
+            if (titleEl) metrics.titleW = Math.ceil(titleEl.scrollWidth);
+            if (clockEl) metrics.clockW = Math.ceil(clockEl.scrollWidth);
+            metrics.segW =
+                segEl && !segEl.hidden ? Math.ceil(segEl.scrollWidth) : 0;
+
+            if (!teams.hidden) {
+                let headNeedW = 0;
+                for (const card of $$(".cm-card", root)) {
+                    if (card.hidden) continue;
+                    const h3 = $("h3", card);
+                    const stats = $(".cm-stats", card);
+                    if (h3 && stats) {
+                        headNeedW = Math.max(
+                            headNeedW,
+                            Math.ceil(
+                                h3.getBoundingClientRect().width +
+                                    10 +
+                                    stats.getBoundingClientRect().width,
+                            ),
+                        );
+                    }
+                }
+                metrics.headNeedW = headNeedW;
+
+                teams.style.removeProperty("--cm-grp-w");
+                let maxGrpW = 0;
+                for (const lbl of $$(".grp-lbl", root)) {
+                    if (lbl.closest(".cm-card")?.hidden) continue;
+                    maxGrpW = Math.max(
+                        maxGrpW,
+                        Math.min(
+                            MAX_GRP_W,
+                            Math.ceil(lbl.getBoundingClientRect().width) + 1,
+                        ),
+                    );
+                }
+                if (maxGrpW) {
+                    metrics.grpW = maxGrpW;
+                    teams.style.setProperty("--cm-grp-w", `${maxGrpW}px`);
+                }
+
+                let maxNameW = 0;
+                let maxStatusW = 0;
+                for (const nm of $$(".row-name", root)) {
+                    if (nm.closest(".cm-card")?.hidden) continue;
+                    maxNameW = Math.max(maxNameW, Math.ceil(nm.scrollWidth));
+                }
+                for (const st of $$(".row-status-line", root)) {
+                    if (st.closest(".cm-card")?.hidden) continue;
+                    maxStatusW = Math.max(
+                        maxStatusW,
+                        Math.ceil(st.scrollWidth),
+                    );
+                }
+                metrics.minNameW = maxNameW
+                    ? Math.min(maxNameW, MIN_NAME_W)
+                    : MIN_NAME_W;
+                metrics.minStatusW = maxStatusW
+                    ? Math.min(maxStatusW, MIN_NAME_W)
+                    : MIN_NAME_W;
+
+                const compactRows = $$(".cm-row:not(.is-full)", root);
+                if (compactRows.length) {
+                    let maxRightW = 0;
+                    for (const r of compactRows) {
+                        if (r.closest(".cm-card")?.hidden) continue;
+                        const timeLine = $(".row-time-line", r);
+                        const statusLine = $(".row-status-line", r);
+                        const right = $(".row-right", r);
+                        const visibleIcons = right
+                            ? $$("img", right).filter(
+                                  (im) => im.style.display !== "none",
+                              ).length
+                            : 0;
+                        const icoW = visibleIcons ? visibleIcons * 22 : 0;
+                        const metaW = Math.max(
+                            timeLine?.scrollWidth || 0,
+                            statusLine?.scrollWidth || 0,
+                        );
+                        maxRightW = Math.max(
+                            maxRightW,
+                            Math.ceil(metaW + icoW),
+                        );
+                    }
+                    metrics.rightFullW = maxRightW;
+                }
+                metrics.ready = true;
+            }
+
+            if (saved.length) wrap.classList.add(...saved);
+        };
+
+        const applyFit = () => {
+            const wrap = q("#cm-wrap-shell");
+            const teams = q("#cm-teams");
+            if (!wrap || wrap.hidden || !root?.isConnected) return;
+
+            const rootCs = getComputedStyle(root);
+            const availWrapW = Math.max(
+                0,
+                root.clientWidth -
+                    numPx(rootCs.paddingLeft) -
+                    numPx(rootCs.paddingRight),
+            );
+            if (!availWrapW) return;
+
+            const wrapCs = getComputedStyle(wrap);
+            const wrapBorder =
+                numPx(wrapCs.borderLeftWidth) + numPx(wrapCs.borderRightWidth);
+
+            const topbar = q(".cm-topbar");
+            const tbCs = getComputedStyle(topbar);
+            const tbPad =
+                numPx(tbCs.paddingLeft) +
+                numPx(tbCs.paddingRight) +
+                numPx(tbCs.columnGap || tbCs.gap);
+            const actCs = getComputedStyle(q(".cm-actions"));
+            const actGap = numPx(actCs.columnGap || actCs.gap) || 5;
+            const dotW = (q("#cm-live-dot")?.offsetWidth || 8) + 6;
+            const actionsBaseW =
+                (q("#cm-minimize")?.offsetWidth || 28) +
+                (q("#cm-close")?.offsetWidth || 28) +
+                actGap;
+            const tbBaseW = Math.ceil(wrapBorder + tbPad + dotW + actionsBaseW);
+            const needTopTitle = tbBaseW + metrics.titleW;
+            const needTopClock =
+                needTopTitle + (metrics.clockW ? metrics.clockW + 6 : 0);
+            const needTopSeg =
+                needTopClock + (metrics.segW ? metrics.segW + actGap : 0);
+
+            if (!teams || teams.hidden || !metrics.ready) {
+                wrap.classList.toggle("cm-tb-noseg", availWrapW < needTopSeg);
+                wrap.classList.toggle(
+                    "cm-tb-noclock",
+                    availWrapW < needTopClock,
+                );
+                wrap.classList.toggle(
+                    "cm-tb-notitle",
+                    availWrapW < needTopTitle,
+                );
+                return;
+            }
+
+            const tsCs = getComputedStyle(teams);
+            const card = $(".cm-card:not([hidden])", root) || $(".cm-card", root);
+            const cardCs = card ? getComputedStyle(card) : null;
+            const cardExtra =
+                wrapBorder +
+                numPx(tsCs.paddingLeft) +
+                numPx(tsCs.paddingRight) +
+                (cardCs
+                    ? numPx(cardCs.paddingLeft) +
+                      numPx(cardCs.paddingRight) +
+                      numPx(cardCs.borderLeftWidth) +
+                      numPx(cardCs.borderRightWidth)
+                    : 22);
+
+            let scrollbarW = 0;
+            for (const list of $$(".cm-list", root)) {
+                if (!list.closest(".cm-card")?.hidden) {
+                    scrollbarW = Math.max(
+                        scrollbarW,
+                        list.offsetWidth - list.clientWidth,
+                    );
+                }
+            }
+            const listExtra = cardExtra + 6 + scrollbarW;
+
+            const grpTotal = metrics.grpW ? metrics.grpW + 8 : 0;
+            const detailCol1Min = Math.max(
+                metrics.minNameW,
+                metrics.minStatusW || MIN_NAME_W,
+            );
+            const needDetailedW = Math.max(
+                metrics.headNeedW + cardExtra,
+                grpTotal + DETAIL_FIXED_W + detailCol1Min + listExtra,
+            );
+
+            const nextForceCompact = availWrapW < needDetailedW;
+            if (nextForceCompact !== forceCompact && fitDepth < 2) {
+                forceCompact = nextForceCompact;
+                syncLayoutBtn();
+                if (target?.isConnected) {
+                    fitDepth++;
+                    try {
+                        update();
+                    } finally {
+                        fitDepth--;
+                    }
+                    return;
+                }
+            }
+
+            let level = 0;
+            if (!isFullView()) {
+                const sampleRow = $(".cm-row:not(.is-full)", root);
+                const rCs = sampleRow ? getComputedStyle(sampleRow) : null;
+                const rowPad = rCs
+                    ? numPx(rCs.paddingLeft) + numPx(rCs.paddingRight)
+                    : 20;
+                const rowGap = rCs
+                    ? numPx(rCs.columnGap || rCs.gap) || 12
+                    : 12;
+                const avW = 24;
+
+                const needStep0Head = metrics.headNeedW + cardExtra;
+                const needWithGrp =
+                    grpTotal +
+                    rowPad +
+                    avW +
+                    7 +
+                    metrics.minNameW +
+                    rowGap +
+                    metrics.rightFullW +
+                    listExtra;
+                const needWithName =
+                    rowPad +
+                    avW +
+                    7 +
+                    metrics.minNameW +
+                    rowGap +
+                    metrics.rightFullW +
+                    listExtra;
+                const needWithSub =
+                    rowPad + avW + rowGap + metrics.rightFullW + listExtra;
+
+                if (availWrapW < needWithSub) level = 4;
+                else if (availWrapW < needWithName) level = 3;
+                else if (availWrapW < needWithGrp) level = 2;
+                else if (availWrapW < needStep0Head) level = 1;
+            }
+
+            wrap.classList.toggle("cm-drop-1", level >= 1);
+            wrap.classList.toggle("cm-drop-2", level >= 2);
+            wrap.classList.toggle("cm-drop-3", level >= 3);
+            wrap.classList.toggle("cm-drop-4", level >= 4);
+            wrap.classList.toggle(
+                "cm-tb-noseg",
+                forceCompact || availWrapW < needTopSeg,
+            );
+            wrap.classList.toggle("cm-tb-noclock", availWrapW < needTopClock);
+            wrap.classList.toggle("cm-tb-notitle", availWrapW < needTopTitle);
+        };
+
+        const syncFit = (remeasure = false) => {
+            if (!root?.isConnected || minimized) return;
+            if (remeasure || !metrics.ready) measureMetrics();
+            applyFit();
+        };
+
+        const scheduleFit = (remeasure = false) => {
+            if (cancelled || !root?.isConnected || minimized) return;
+            if (fitRaf) cancelAnimationFrame(fitRaf);
+            fitRaf = requestAnimationFrame(() => {
+                fitRaf = 0;
+                syncFit(remeasure);
+            });
         };
 
         // Retry up to 3 times if CaseMon2 has not rendered the table or LM/BAU rows yet.
@@ -1428,12 +1741,13 @@
             }
         };
 
-        onViewportChange = () => {
-            if (!root.isConnected) return;
-            syncLayoutBtn();
-            if (target?.isConnected) update();
-        };
-        narrowMQ?.addEventListener?.("change", onViewportChange);
+        onViewportChange = () => scheduleFit(false);
+        if (typeof ResizeObserver === "function") {
+            resizeObs = new ResizeObserver(() => scheduleFit(false));
+            resizeObs.observe(root);
+        } else {
+            window.addEventListener("resize", onViewportChange);
+        }
 
         onKeyDown = (e) => {
             if (!root.isConnected || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1508,6 +1822,7 @@
                     )
                 ) {
                     e.target.style.display = "none";
+                    if (e.target.matches(".row-right img")) scheduleFit(true);
                 }
             },
             true,
@@ -1555,6 +1870,8 @@
 
         window.__TDCX_FEATURE__ = "Dash";
         syncLayoutBtn();
+        syncFit(true);
+        document.fonts?.ready?.then(() => scheduleFit(true));
         await locateTable();
     };
 
