@@ -98,7 +98,6 @@
 		".gpt-aw-btn:hover { background-color: #0062C4; border-color: #0062C4; }",
 		".gpt-aw-badge:focus-visible, .gpt-aw-btn:focus-visible, .aw-src-badge:focus-visible { outline: 2px solid #0071E3; outline-offset: 2px; }",
 		"@media (pointer: coarse) { #gpt-aw-container .gpt-aw-badge, #gpt-aw-container .gpt-aw-btn { min-height: 44px; min-width: 44px; padding: 10px 16px; } .aw-src-badge { min-height: 44px; min-width: 44px; padding: 8px 10px; } }",
-		"@media (prefers-reduced-motion: reduce) { #gpt-aw-container, #gpt-aw-container .gpt-aw-badge, #gpt-aw-container .gpt-aw-btn, .aw-src-badge, .aw-ec-badge { transition: none !important; animation: none !important; } }",
 	].join("\n");
 
 	const initAdwords = async () => {

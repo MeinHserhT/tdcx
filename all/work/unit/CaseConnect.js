@@ -654,10 +654,6 @@
   #qm-task-pop .qm-pop-search { min-height: 44px; margin-right: 50px !important; }
   #qm-task-pop .qm-pop-item { min-height: 44px; }
 }
-@media (prefers-reduced-motion: reduce) {
-  #qm-panel, #qm-panel *, #qm-modal-overlay, #qm-modal-overlay *, #qm-task-pop, #qm-task-pop * { animation: none !important; transition: none !important; }
-  #qm-panel .qm-btn:hover, #qm-panel .qm-btn:active { transform: none !important; }
-}
 .qm-sig { margin: 12px 0; }
 .dock-container { max-height: 400px !important; overflow-y: auto !important; }
 .qm-task-pick { cursor: pointer !important; user-select: none; }

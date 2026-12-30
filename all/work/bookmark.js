@@ -108,9 +108,6 @@
     ) => {
         $("#omnitool-loader-status")?.remove();
         const SVG_NS = "http://www.w3.org/2000/svg";
-        const reducedMotion = Boolean(
-            window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches,
-        );
         const spinAnims = [];
         const iconAnims = [];
         const rootAnims = [];
@@ -199,17 +196,15 @@
 
         (document.body || document.documentElement).appendChild(root);
 
-        if (!reducedMotion) {
-            runAnim(
-                rootAnims,
-                badge,
-                [
-                    { opacity: 0, transform: "translateY(8px) scale(0.9)" },
-                    { opacity: 1, transform: "translateY(0) scale(1)" },
-                ],
-                { duration: 200, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
-            );
-        }
+        runAnim(
+            rootAnims,
+            badge,
+            [
+                { opacity: 0, transform: "translateY(8px) scale(0.9)" },
+                { opacity: 1, transform: "translateY(0) scale(1)" },
+            ],
+            { duration: 200, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+        );
 
         let mode = null;
         let removing = false;
@@ -217,7 +212,6 @@
 
         const stopSpin = () => stopList(spinAnims);
 
-        // Active spinner always circles (even under prefers-reduced-motion) so loading never looks stuck.
         const startSpinAnims = () => {
             if (
                 spinAnims.length === 3 &&
@@ -301,7 +295,7 @@
             spinGroup.style.opacity = key === "loading" ? "1" : "0";
             doneGroup.style.opacity = key === "done" ? "1" : "0";
             warnGroup.style.opacity = key === "warn" ? "1" : "0";
-            if (key !== "loading" && prevMode !== null && !reducedMotion) {
+            if (key !== "loading" && prevMode !== null) {
                 runAnim(
                     iconAnims,
                     cfg.group,
@@ -340,11 +334,7 @@
                 destroyNow();
                 onDone?.();
             };
-            if (
-                reducedMotion ||
-                !root.isConnected ||
-                typeof badge.animate !== "function"
-            )
+            if (!root.isConnected || typeof badge.animate !== "function")
                 return finish();
             stopList(rootAnims);
             const exitAnim = runAnim(
@@ -683,7 +673,6 @@
 @media (max-width: 480px) { #cm-root { padding: 10px; } #cm-root .cm-teams { padding: 8px; gap: 8px; } #cm-root .cm-card { padding: 9px; } #cm-root .cm-mini { right: 10px; bottom: 10px; } }
 @media (max-width: 280px) { #cm-root { padding: 6px; } #cm-root .cm-topbar { padding: 7px 8px; gap: 6px; } #cm-root .cm-teams { padding: 6px; gap: 6px; } #cm-root .cm-card { padding: 7px; } #cm-root .cm-row { padding: 6px 8px; gap: 8px; } }
 @media (pointer: coarse) { #cm-root .cm-actions { gap: 6px; } #cm-root .cm-btn, #cm-root .cm-icon-btn, #cm-root .cm-seg { height: 44px; } #cm-root .cm-seg-btn { height: 40px; padding: 0 10px; } #cm-root .cm-icon-btn { width: 44px; } #cm-root .cm-row { min-height: 44px; } #cm-root .cm-mini { height: 44px; padding: 0 14px; } }
-@media (prefers-reduced-motion: reduce) { #cm-root, #cm-root * { animation: none !important; transition: none !important; } }
 `;
 
     const initDash = async () => {
@@ -1672,12 +1661,9 @@
                 const srcRow = $$("tbody tr", target).find(
                     (r) => txt(r.querySelectorAll("td")[1]) === ldap,
                 );
-                const reduced = window.matchMedia?.(
-                    "(prefers-reduced-motion: reduce)",
-                )?.matches;
                 srcRow?.scrollIntoView?.({
                     block: "center",
-                    behavior: reduced ? "auto" : "smooth",
+                    behavior: "smooth",
                 });
             }
         };

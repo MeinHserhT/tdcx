@@ -291,12 +291,6 @@
                     th, td { padding: 10px 12px; }
                     th:last-child, td:last-child { width: 116px; }
                 }
-                @media (prefers-reduced-motion: reduce) {
-                    *, *::before, *::after { animation: none; scroll-behavior: auto; }
-                    .ti-row, .ti-tag, .ti-btn, .ti-gear, .ti-close { transition: none; }
-                    .ti-tag:hover, .ti-tag:active, .ti-btn:hover, .ti-btn:active,
-                    .ti-footer button:active { transform: none; }
-                }
             `;
 		shadow.appendChild(styleEl);
 
